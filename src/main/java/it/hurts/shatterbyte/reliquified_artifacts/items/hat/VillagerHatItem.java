@@ -5,6 +5,8 @@ import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -15,7 +17,6 @@ import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.IronGolem;
@@ -142,12 +143,7 @@ public class VillagerHatItem extends RAWearableRelicItem {
             if (!(event.getEntity() instanceof IronGolem golem) || golem.level().isClientSide() || !(event.getNewAboutToBeSetTarget() instanceof Player player))
                 return;
 
-            var stack = EntityUtils.findEquippedCurio(player, ModItems.VILLAGER_HAT.value());
-
-            if (!(stack.getItem() instanceof VillagerHatItem relic))
-                return;
-
-            if (!relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("golem_guard").canPlayerUse(player))
+            if (RelicStackingUtils.stacks(player, ModItems.VILLAGER_HAT.value(), "golem_guard").isEmpty())
                 return;
 
             event.setNewAboutToBeSetTarget(null);
@@ -158,38 +154,44 @@ public class VillagerHatItem extends RAWearableRelicItem {
             if (!(event.getEntity() instanceof Player player) || player.level().isClientSide())
                 return;
 
-            var stack = EntityUtils.findEquippedCurio(player, ModItems.VILLAGER_HAT.value());
+            var entries = RelicStackingUtils.stacks(player, ModItems.VILLAGER_HAT.value(), "golem_guard");
 
-            if (!(stack.getItem() instanceof VillagerHatItem relic))
+            if (entries.isEmpty())
                 return;
 
-            var relicData = relic.getRelicData(player, stack);
-            var ability = relicData.getAbilitiesData().getAbilityData("golem_guard");
+            var contributions = new java.util.LinkedHashMap<RelicStacks.Entry, Double>();
+            var totalReduction = 0D;
 
-            if (!ability.canPlayerUse(player))
-                return;
+            for (var entry : entries.withRank("protection")) {
+                var reductionPerGolem = Math.max(0D, Math.min(1D, entry.stat("damage_reduction_per_golem")));
+                var radius = Math.max(0D, entry.stat("radius"));
+                var maxReduction = Math.max(0D, Math.min(1D, entry.stat("max_damage_reduction")));
 
-            if (ability.getRankModifierData("protection").isEnabled()) {
-                var reductionPerGolem = Math.max(0D, Math.min(1D, ability.getStatData("damage_reduction_per_golem").getValue()));
-                var radius = Math.max(0D, ability.getStatData("radius").getValue());
-                var maxReduction = Math.max(0D, Math.min(1D, ability.getStatData("max_damage_reduction").getValue()));
+                if (reductionPerGolem <= 0D || radius <= 0D || maxReduction <= 0D)
+                    continue;
 
-                if (reductionPerGolem > 0D && radius > 0D && maxReduction > 0D) {
-                    var golems = player.level().getEntitiesOfClass(IronGolem.class, player.getBoundingBox().inflate(radius), golem -> golem.isAlive()).size();
-                    var reduction = Math.min(maxReduction, reductionPerGolem * golems);
+                var golems = player.level().getEntitiesOfClass(IronGolem.class, player.getBoundingBox().inflate(radius), golem -> golem.isAlive()).size();
+                var reduction = Math.min(maxReduction, reductionPerGolem * golems);
 
-                    if (reduction > 0D) {
-                        var previous = event.getAmount();
-                        var reduced = (float) Math.max(0D, previous * (1D - reduction));
+                if (reduction <= 0D)
+                    continue;
 
-                        event.setAmount(reduced);
+                contributions.put(entry, reduction);
+                totalReduction += reduction;
+            }
 
-                        var prevented = Math.max(0F, previous - reduced);
+            if (totalReduction > 0D) {
+                var previous = event.getAmount();
+                var reduced = (float) Math.max(0D, previous * (1D - Math.min(1D, totalReduction)));
 
-                        if (prevented > 0F) {
-                            ability.getStatisticData().getMetricData("golem_damage_reduced").addValue(prevented);
-                            relicData.getLevelingData().addExperience("golem_guard", "protection_trigger", 1D);
-                        }
+                event.setAmount(reduced);
+
+                var prevented = Math.max(0F, previous - reduced);
+
+                if (prevented > 0F) {
+                    for (var contribution : contributions.entrySet()) {
+                        contribution.getKey().addMetric("golem_damage_reduced", prevented * contribution.getValue() / totalReduction);
+                        contribution.getKey().addExperience("protection_trigger", 1D);
                     }
                 }
             }
@@ -208,47 +210,39 @@ public class VillagerHatItem extends RAWearableRelicItem {
             if (player == null || player.level().isClientSide())
                 return;
 
-            var stack = EntityUtils.findEquippedCurio(player, ModItems.VILLAGER_HAT.value());
+            var entries = RelicStackingUtils.stacks(player, ModItems.VILLAGER_HAT.value(), "trade_surge");
 
-            if (!(stack.getItem() instanceof VillagerHatItem relic))
-                return;
-
-            var relicData = relic.getRelicData(player, stack);
-            var ability = relicData.getAbilitiesData().getAbilityData("trade_surge");
-
-            if (!ability.canPlayerUse(player))
-                return;
-
-            ability.getStatisticData().getMetricData("trades_done").addValue(1D);
-            relicData.getLevelingData().addExperience("trade_surge", "trade", 1D);
-
-            if (!ability.getRankModifierData("multicast").isEnabled())
-                return;
-
-            var multicast = Math.max(0, (int) MathUtils.round(ability.getStatData("multicast").getValue(), 0));
-
-            if (multicast <= 0)
-                return;
-
-            var casts = MathUtils.multicast(player.getRandom(), 0.5D, multicast);
-
-            if (casts <= 0)
-                return;
+            for (var entry : entries) {
+                entry.addMetric("trades_done", 1D);
+                entry.addExperience("trade", 1D);
+            }
 
             var result = event.getMerchantOffer().getResult();
 
             if (result.isEmpty())
                 return;
 
-            for (var i = 0; i < casts; i++) {
-                var bonus = result.copy();
+            for (var entry : entries.withRank("multicast")) {
+                var multicast = Math.max(0, (int) MathUtils.round(entry.stat("multicast"), 0));
 
-                if (!player.addItem(bonus))
-                    player.drop(bonus, false);
+                if (multicast <= 0)
+                    continue;
+
+                var casts = MathUtils.multicast(player.getRandom(), 0.5D, multicast);
+
+                if (casts <= 0)
+                    continue;
+
+                for (var i = 0; i < casts; i++) {
+                    var bonus = result.copy();
+
+                    if (!player.addItem(bonus))
+                        player.drop(bonus, false);
+                }
+
+                entry.addMetric("multicast_bonus_results", casts);
+                entry.addExperience("multicast_bonus", casts);
             }
-
-            ability.getStatisticData().getMetricData("multicast_bonus_results").addValue(casts);
-            relicData.getLevelingData().addExperience("trade_surge", "multicast_bonus", casts);
         }
     }
 }

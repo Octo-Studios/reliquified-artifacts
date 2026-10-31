@@ -153,6 +153,15 @@ public class CloudInBottleItem extends RAWearableRelicItem {
             setCount(stack, maxJumps);
     }
 
+    public static ItemStack findAirJumpStack(Player player) {
+        for (var stack : EntityUtils.findEquippedCurios(player, ModItems.CLOUD_IN_A_BOTTLE.value())) {
+            if (stack.getItem() instanceof CloudInBottleItem relic && relic.canAirJump(player, stack))
+                return stack;
+        }
+
+        return ItemStack.EMPTY;
+    }
+
     public boolean canAirJump(Player player, ItemStack stack) {
         if (player == null || player.onGround() || player.isFallFlying() || player.getAbilities().flying)
             return false;
@@ -200,10 +209,10 @@ public class CloudInBottleItem extends RAWearableRelicItem {
         if (ability.getRankModifierData("slow_fall").isEnabled())
             setSlowFallTicks(stack, secondsToTicks(ability.getStatData("slow_fall_duration").getValue()));
 
-        var bunnyStack = EntityUtils.findEquippedCurio(player, ModItems.BUNNY_HOPPERS.value());
-
-        if (bunnyStack.getItem() instanceof BunnyHoppersItem bunny)
-            bunny.armHighJumpFromCloudSynergy(player, bunnyStack);
+        for (var bunnyStack : EntityUtils.findEquippedCurios(player, ModItems.BUNNY_HOPPERS.value())) {
+            if (bunnyStack.getItem() instanceof BunnyHoppersItem bunny)
+                bunny.armHighJumpFromCloudSynergy(player, bunnyStack);
+        }
 
         if (!player.level().isClientSide()) {
             var abilities = this.getRelicData(player, stack).getAbilitiesData();
@@ -300,7 +309,7 @@ public class CloudInBottleItem extends RAWearableRelicItem {
             if (player == null)
                 return;
 
-            var stack = EntityUtils.findEquippedCurio(player, ModItems.CLOUD_IN_A_BOTTLE.value());
+            var stack = findAirJumpStack(player);
 
             if (minecraft.screen != null || event.getAction() != 1 || !(stack.getItem() instanceof CloudInBottleItem relic)
                     || event.getKey() != minecraft.options.keyJump.getKey().getValue())
@@ -339,7 +348,6 @@ public class CloudInBottleItem extends RAWearableRelicItem {
                 relic.restoreOneJump(stack);
                 relicData.getLevelingData().addExperience("jump", "combat_recovery_hit", 1D);
                 ability.getStatisticData().getMetricData("combat_recovery_bonus_damage").addValue(event.getAmount());
-                break;
             }
         }
     }

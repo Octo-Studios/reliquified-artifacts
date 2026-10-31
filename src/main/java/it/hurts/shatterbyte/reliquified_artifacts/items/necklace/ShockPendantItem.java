@@ -6,6 +6,7 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -147,12 +148,8 @@ public class ShockPendantItem extends RAWearableRelicItem {
             var lightningImmune = false;
             ShockPendantItem lightningRelic = null;
             ItemStack lightningStack = ItemStack.EMPTY;
-            var tremorChance = 0D;
             var tremorDuration = 0D;
-            ShockPendantItem tremorRelic = null;
-            ItemStack tremorStack = ItemStack.EMPTY;
-            var tremorSourceChance = 0D;
-            var tremorSourceDuration = 0D;
+            var tremorEntries = new java.util.LinkedHashMap<RelicStacks.Entry, Double>();
 
             for (var stack : EntityUtils.findEquippedCurios(entity, ModItems.SHOCK_PENDANT.value())) {
                 if (!(stack.getItem() instanceof ShockPendantItem relic))
@@ -208,14 +205,9 @@ public class ShockPendantItem extends RAWearableRelicItem {
                     var currentChance = Math.max(0D, Math.min(1D, ability.getStatData("tremor_chance").getValue()));
                     var currentDuration = Math.max(0D, ability.getStatData("tremor_duration").getValue());
 
-                    tremorChance = Math.max(tremorChance, currentChance);
-                    tremorDuration = Math.max(tremorDuration, currentDuration);
-
-                    if (currentChance > tremorSourceChance || currentChance == tremorSourceChance && currentDuration > tremorSourceDuration) {
-                        tremorSourceChance = currentChance;
-                        tremorSourceDuration = currentDuration;
-                        tremorRelic = relic;
-                        tremorStack = stack;
+                    if (attacker != null && currentChance > 0D && currentDuration > 0D && entity.getRandom().nextDouble() <= currentChance) {
+                        tremorDuration += currentDuration;
+                        tremorEntries.put(new RelicStacks.Entry(entity, stack, relic, ability), currentDuration);
                     }
                 }
             }
@@ -234,16 +226,13 @@ public class ShockPendantItem extends RAWearableRelicItem {
                 }
             }
 
-            if (attacker != null && tremorChance > 0D && tremorDuration > 0D && entity.getRandom().nextDouble() <= tremorChance) {
+            if (attacker != null && tremorDuration > 0D) {
                 var durationTicks = Math.max(1, (int) Math.round(tremorDuration * 20D));
                 attacker.addEffect(new MobEffectInstance(RelicsMobEffects.TREMOR, durationTicks, 0, false, true));
 
-                if (tremorRelic != null) {
-                    var relicData = tremorRelic.getRelicData(entity, tremorStack);
-                    var ability = relicData.getAbilitiesData().getAbilityData("shock");
-
-                    relicData.getLevelingData().addExperience("shock", "tremor_applied", 1D);
-                    ability.getStatisticData().getMetricData("tremor_duration").addValue(durationTicks / 20D);
+                for (var contribution : tremorEntries.entrySet()) {
+                    contribution.getKey().addExperience("tremor_applied", 1D);
+                    contribution.getKey().addMetric("tremor_duration", contribution.getValue());
                 }
             }
         }

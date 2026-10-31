@@ -74,7 +74,7 @@ public class SnowshoesItem extends RAWearableRelicItem {
         if (!ability.canPlayerUse(player)) {
             setLingerTicks(stack, 0);
             setSpeedCharge(stack, 0D);
-            EntityUtils.removeAttribute(player, stack, Attributes.MOVEMENT_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            EntityUtils.removeAttribute(slotContext, stack, Attributes.MOVEMENT_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
 
             return;
         }
@@ -116,9 +116,9 @@ public class SnowshoesItem extends RAWearableRelicItem {
         var speedBonus = Math.max(0D, ability.getStatData("speed_bonus").getValue()) * speedCharge;
 
         if (speedBonus <= 0D)
-            EntityUtils.removeAttribute(player, stack, Attributes.MOVEMENT_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            EntityUtils.removeAttribute(slotContext, stack, Attributes.MOVEMENT_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
         else
-            EntityUtils.resetAttribute(player, stack, Attributes.MOVEMENT_SPEED, (float) speedBonus, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            EntityUtils.resetAttribute(slotContext, stack, Attributes.MOVEMENT_SPEED, (float) speedBonus, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
     }
 
     @Override
@@ -140,7 +140,7 @@ public class SnowshoesItem extends RAWearableRelicItem {
 
         setLingerTicks(stack, 0);
         setSpeedCharge(stack, 0D);
-        EntityUtils.removeAttribute(player, stack, Attributes.MOVEMENT_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+        EntityUtils.removeAttribute(slotContext, stack, Attributes.MOVEMENT_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
     }
 
     private static boolean isOnSnowTerrain(Player player) {

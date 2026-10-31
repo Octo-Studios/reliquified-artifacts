@@ -6,6 +6,7 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -290,44 +291,26 @@ public class CharmOfSinkingItem extends RAWearableRelicItem {
             if (waterDepth <= 0)
                 return;
 
-            var reduction = 0D;
-            CharmOfSinkingItem bestRelic = null;
-            ItemStack bestStack = ItemStack.EMPTY;
-
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.CHARM_OF_SINKING.value())) {
-                if (!(stack.getItem() instanceof CharmOfSinkingItem relic))
-                    continue;
-
-                var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("sinking");
-
-                if (!ability.canPlayerUse(player) || !ability.getRankModifierData("resistance").isEnabled())
-                    continue;
-
-                var perBlock = Math.max(0D, Math.min(1D, ability.getStatData("resistance_per_block").getValue()));
-                var value = Math.min(1D, perBlock * waterDepth);
-
-                if (value > reduction) {
-                    reduction = value;
-                    bestRelic = relic;
-                    bestStack = stack;
-                }
-            }
+            var entries = RelicStackingUtils.stacks(player, ModItems.CHARM_OF_SINKING.value(), "sinking").withRank("resistance");
+            var reduction = entries.sum(entry -> Math.min(1D, Math.max(0D, Math.min(1D, entry.stat("resistance_per_block"))) * waterDepth));
 
             if (reduction <= 0D)
                 return;
 
             var baseDamage = event.getAmount();
-            var reducedDamage = (float) Math.max(0D, baseDamage * (1D - reduction));
+            var reducedDamage = (float) Math.max(0D, baseDamage * (1D - Math.min(1D, reduction)));
             var blockedDamage = Math.max(0F, baseDamage - reducedDamage);
 
             event.setAmount(reducedDamage);
 
-            if (bestRelic != null && blockedDamage > 0F) {
-                var relicData = bestRelic.getRelicData(player, bestStack);
-                var ability = relicData.getAbilitiesData().getAbilityData("sinking");
+            if (blockedDamage <= 0F)
+                return;
 
-                relicData.getLevelingData().addExperience("sinking", "blocked_damage", blockedDamage);
-                ability.getStatisticData().getMetricData("damage_reduced").addValue(blockedDamage);
+            for (var entry : entries) {
+                var share = blockedDamage * Math.min(1D, Math.max(0D, Math.min(1D, entry.stat("resistance_per_block"))) * waterDepth) / reduction;
+
+                entry.addExperience("blocked_damage", share);
+                entry.addMetric("damage_reduced", share);
             }
         }
     }

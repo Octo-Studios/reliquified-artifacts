@@ -6,6 +6,8 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -108,8 +110,8 @@ public class PanicNecklaceItem extends RAWearableRelicItem {
             return;
 
         setSpeedBonus(stack, 0D);
-        EntityUtils.removeAttribute(player, stack, Attributes.MOVEMENT_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_BASE);
-        EntityUtils.removeAttribute(player, stack, Attributes.ATTACK_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+        EntityUtils.removeAttribute(slotContext, stack, Attributes.MOVEMENT_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_BASE);
+        EntityUtils.removeAttribute(slotContext, stack, Attributes.ATTACK_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
     }
 
     @Override
@@ -143,21 +145,21 @@ public class PanicNecklaceItem extends RAWearableRelicItem {
         setSpeedBonus(stack, nextBonus);
 
         if (nextBonus <= EPSILON)
-            EntityUtils.removeAttribute(player, stack, Attributes.MOVEMENT_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_BASE);
+            EntityUtils.removeAttribute(slotContext, stack, Attributes.MOVEMENT_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_BASE);
         else
-            EntityUtils.resetAttribute(player, stack, Attributes.MOVEMENT_SPEED, (float) nextBonus, AttributeModifier.Operation.ADD_MULTIPLIED_BASE);
+            EntityUtils.resetAttribute(slotContext, stack, Attributes.MOVEMENT_SPEED, (float) nextBonus, AttributeModifier.Operation.ADD_MULTIPLIED_BASE);
 
         if (!ability.canPlayerUse(player) || !ability.getRankModifierData("frenzy").isEnabled()) {
-            EntityUtils.removeAttribute(player, stack, Attributes.ATTACK_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            EntityUtils.removeAttribute(slotContext, stack, Attributes.ATTACK_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
             return;
         }
 
         var attackSpeed = Math.max(0D, ability.getStatData("attack_speed").getValue()) * totalThreats;
 
         if (attackSpeed <= EPSILON)
-            EntityUtils.removeAttribute(player, stack, Attributes.ATTACK_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            EntityUtils.removeAttribute(slotContext, stack, Attributes.ATTACK_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
         else
-            EntityUtils.resetAttribute(player, stack, Attributes.ATTACK_SPEED, (float) attackSpeed, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            EntityUtils.resetAttribute(slotContext, stack, Attributes.ATTACK_SPEED, (float) attackSpeed, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
     }
 
     private double getSpeedBonus(ItemStack stack) {
@@ -224,39 +226,33 @@ public class PanicNecklaceItem extends RAWearableRelicItem {
             var source = event.getSource().getEntity();
             var fromTargetingMob = source instanceof Mob mob && mob.getTarget() == player;
             var resistance = 0D;
-            PanicNecklaceItem resistanceRelic = null;
-            ItemStack resistanceStack = ItemStack.EMPTY;
+            var contributions = new java.util.LinkedHashMap<RelicStacks.Entry, Double>();
+            var entries = RelicStackingUtils.stacks(player, ModItems.PANIC_NECKLACE.value(), "panic");
 
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.PANIC_NECKLACE.value())) {
-                if (!(stack.getItem() instanceof PanicNecklaceItem relic))
+            if (fromTargetingMob) {
+                for (var entry : entries)
+                    entry.addExperience("targeted_hit", 1D);
+            }
+
+            for (var entry : entries.withRank("resistance")) {
+                if (hasThreatInView(player, Math.max(1D, entry.stat("radius"))))
                     continue;
 
-                var relicData = relic.getRelicData(player, stack);
-                var ability = relicData.getAbilitiesData().getAbilityData("panic");
+                var value = Math.max(0D, Math.min(1D, entry.stat("resistance")));
 
-                if (!ability.canPlayerUse(player))
+                if (value <= 0D)
                     continue;
 
-                if (fromTargetingMob)
-                    relicData.getLevelingData().addExperience("panic", "targeted_hit", 1D);
-
-                if (!ability.getRankModifierData("resistance").isEnabled())
-                    continue;
-
-                if (hasThreatInView(player, Math.max(1D, ability.getStatData("radius").getValue())))
-                    continue;
-
-                var value = Math.max(0D, Math.min(1D, ability.getStatData("resistance").getValue()));
-
-                if (value > resistance) {
-                    resistance = value;
-                    resistanceRelic = relic;
-                    resistanceStack = stack;
-                }
+                resistance += value;
+                contributions.put(entry, value);
             }
 
             if (resistance <= 0D)
                 return;
+
+            var total = resistance;
+
+            resistance = Math.min(1D, resistance);
 
             var baseDamage = event.getAmount();
             var reducedDamage = (float) (baseDamage * (1D - resistance));
@@ -264,10 +260,11 @@ public class PanicNecklaceItem extends RAWearableRelicItem {
 
             event.setAmount(reducedDamage);
 
-            if (resistanceRelic != null && absorbed > 0F) {
-                var ability = resistanceRelic.getRelicData(player, resistanceStack).getAbilitiesData().getAbilityData("panic");
-                ability.getStatisticData().getMetricData("absorbed_damage").addValue(absorbed);
-            }
+            if (absorbed <= 0F)
+                return;
+
+            for (var contribution : contributions.entrySet())
+                contribution.getKey().addMetric("absorbed_damage", absorbed * contribution.getValue() / total);
         }
 
         @SubscribeEvent
@@ -285,37 +282,23 @@ public class PanicNecklaceItem extends RAWearableRelicItem {
                     continue;
 
                 var heal = 0D;
-                PanicNecklaceItem healingRelic = null;
-                ItemStack healingStack = ItemStack.EMPTY;
+                var healing = new java.util.ArrayList<RelicStacks.Entry>();
 
-                for (var stack : EntityUtils.findEquippedCurios(player, ModItems.PANIC_NECKLACE.value())) {
-                    if (!(stack.getItem() instanceof PanicNecklaceItem relic))
+                for (var entry : RelicStackingUtils.stacks(player, ModItems.PANIC_NECKLACE.value(), "panic").withRank("healing")) {
+                    if (!isThreatForPlayer(threat, player, Math.max(1D, entry.stat("radius"))))
                         continue;
 
-                    var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("panic");
-
-                    if (!ability.canPlayerUse(player) || !ability.getRankModifierData("healing").isEnabled())
-                        continue;
-
-                    var radius = Math.max(1D, ability.getStatData("radius").getValue());
-
-                    if (!isThreatForPlayer(threat, player, radius))
-                        continue;
-
-                    var value = Math.max(0D, ability.getStatData("heal").getValue());
-
-                    if (value > heal) {
-                        heal = value;
-                        healingRelic = relic;
-                        healingStack = stack;
-                    }
+                    heal += Math.max(0D, entry.stat("heal"));
+                    healing.add(entry);
                 }
 
-                if (healingRelic == null)
+                if (healing.isEmpty())
                     continue;
 
-                if (threat instanceof Mob)
-                    healingRelic.getRelicData(player, healingStack).getLevelingData().addExperience("panic", "targeted_kill", 1D);
+                if (threat instanceof Mob) {
+                    for (var entry : healing)
+                        entry.addExperience("targeted_kill", 1D);
+                }
 
                 if (heal <= 0D)
                     continue;
@@ -326,10 +309,11 @@ public class PanicNecklaceItem extends RAWearableRelicItem {
 
                 var restored = Math.max(0F, player.getHealth() - beforeHealth);
 
-                if (restored > 0F) {
-                    var ability = healingRelic.getRelicData(player, healingStack).getAbilitiesData().getAbilityData("panic");
-                    ability.getStatisticData().getMetricData("healing_restored").addValue(restored);
-                }
+                if (restored <= 0F)
+                    continue;
+
+                for (var entry : healing)
+                    entry.addMetric("healing_restored", restored * Math.max(0D, entry.stat("heal")) / heal);
             }
         }
     }

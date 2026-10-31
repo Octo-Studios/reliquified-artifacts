@@ -5,6 +5,7 @@ import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -21,7 +22,6 @@ import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.item.ItemStack;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.common.NeoForgeMod;
@@ -166,52 +166,27 @@ public class ThornPendantItem extends RAWearableRelicItem {
                 return;
 
             var bonus = 0D;
-            ThornPendantItem bonusRelic = null;
-            ItemStack bonusStack = ItemStack.EMPTY;
-            ThornPendantItem experienceRelic = null;
-            ItemStack experienceStack = ItemStack.EMPTY;
+            var baseDamage = event.getAmount();
+            var entries = RelicStackingUtils.stacks(source, ModItems.THORN_PENDANT.value(), "poison");
 
-            for (var stack : EntityUtils.findEquippedCurios(source, ModItems.THORN_PENDANT.value())) {
-                if (!(stack.getItem() instanceof ThornPendantItem relic))
+            for (var entry : entries.withRank("poison"))
+                entry.addExperience("poisoned_hit", 1D);
+
+            for (var entry : entries.withRank("damage")) {
+                var value = Math.max(0D, Math.min(1D, entry.stat("poisoned_damage_bonus")));
+
+                if (value <= 0D)
                     continue;
 
-                var ability = relic.getRelicData(source, stack).getAbilitiesData().getAbilityData("poison");
+                bonus += value;
 
-                if (!ability.canPlayerUse(source))
-                    continue;
-
-                if (experienceRelic == null && ability.getRankModifierData("poison").isEnabled()) {
-                    experienceRelic = relic;
-                    experienceStack = stack;
-                }
-
-                if (!ability.getRankModifierData("damage").isEnabled())
-                    continue;
-
-                var value = Math.max(0D, Math.min(1D, ability.getStatData("poisoned_damage_bonus").getValue()));
-
-                if (value > bonus) {
-                    bonus = value;
-                    bonusRelic = relic;
-                    bonusStack = stack;
-                }
+                entry.addMetric("poisoned_bonus_damage", baseDamage * value);
             }
 
-            if (experienceRelic != null && !experienceStack.isEmpty())
-                experienceRelic.getRelicData(source, experienceStack).getLevelingData().addExperience("poison", "poisoned_hit", 1D);
-
-            if (bonus <= 0D || bonusRelic == null || bonusStack.isEmpty())
+            if (bonus <= 0D)
                 return;
 
-            var baseDamage = event.getAmount();
-            var boostedDamage = (float) (baseDamage * (1D + bonus));
-            var additionalDamage = Math.max(0F, boostedDamage - baseDamage);
-
-            event.setAmount(boostedDamage);
-
-            if (additionalDamage > 0F)
-                bonusRelic.getRelicData(source, bonusStack).getAbilitiesData().getAbilityData("poison")
-                        .getStatisticData().getMetricData("poisoned_bonus_damage").addValue(additionalDamage);
+            event.setAmount((float) (baseDamage * (1D + bonus)));
         }
     }
 }

@@ -2,8 +2,7 @@ package it.hurts.shatterbyte.reliquified_artifacts.network.packets;
 
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
-import it.hurts.shatterbyte.reliquified_artifacts.items.feet.SteadfastSpikesItem;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -11,7 +10,6 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 import javax.annotation.Nonnull;
@@ -37,15 +35,9 @@ public class SteadfastSpikesPacket implements CustomPacketPayload {
         ctx.enqueueWork(() -> {
             Player player = ctx.player();
 
-            ItemStack stack = EntityUtils.findEquippedCurio(player, ModItems.STEADFAST_SPIKES.value());
+            var stacks = RelicStackingUtils.stacks(player, ModItems.STEADFAST_SPIKES.value(), "wall_slide", data -> data.getMode().equals("enabled"));
 
-            if (!(stack.getItem() instanceof SteadfastSpikesItem relic))
-                return;
-
-            var relicData = relic.getRelicData(player, stack);
-            var ability = relicData.getAbilitiesData().getAbilityData("wall_slide");
-
-            if (!ability.canPlayerUse(player) || !ability.getMode().equals("enabled"))
+            if (stacks.isEmpty())
                 return;
 
             player.fallDistance = 0;
@@ -59,8 +51,11 @@ public class SteadfastSpikesPacket implements CustomPacketPayload {
                 var seconds = ticks / 20;
 
                 if (seconds > 0) {
-                    relicData.getLevelingData().addExperience("wall_slide", "wall_slide_time", seconds);
-                    ability.getStatisticData().getMetricData("wall_slide_time").addValue(seconds);
+                    for (var entry : stacks) {
+                        entry.addExperience("wall_slide_time", seconds);
+                        entry.addMetric("wall_slide_time", seconds);
+                    }
+
                     ticks %= 20;
                 }
 

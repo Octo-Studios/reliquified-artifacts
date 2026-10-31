@@ -7,6 +7,7 @@ import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
 import it.hurts.shatterbyte.reliquified_artifacts.network.packets.BunnyJumpReleasePacket;
 import it.hurts.shatterbyte.reliquified_artifacts.network.packets.PowerJumpPacket;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.*;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
@@ -421,7 +422,7 @@ public class BunnyHoppersItem extends RAWearableRelicItem {
                 if (player.level().isClientSide() || !ability.getRankModifierData("repel").isEnabled())
                     continue;
 
-                repelRadius = Math.max(repelRadius, Math.max(0D, ability.getStatData("repel_radius").getValue()));
+                repelRadius += Math.max(0D, ability.getStatData("repel_radius").getValue());
             }
 
             if (player.level().isClientSide() || repelRadius <= 0D)
@@ -447,57 +448,8 @@ public class BunnyHoppersItem extends RAWearableRelicItem {
             if (!(event.getEntity() instanceof Player player) || player.level().isClientSide())
                 return;
 
-            var stack = EntityUtils.findEquippedCurio(player, ModItems.BUNNY_HOPPERS.value());
-
-            if (!(stack.getItem() instanceof BunnyHoppersItem relic))
-                return;
-
-            var relicData = relic.getRelicData(player, stack);
-            var ability = relicData.getAbilitiesData().getAbilityData("jump");
-
-            if (!ability.canPlayerUse(player)) {
-                relic.clearRuntimeState(stack);
-                return;
-            }
-
-            var spentTicks = relic.getTime(stack);
-
-            if (spentTicks <= 0)
-                return;
-
-            var jumpStartY = relic.getJumpStartY(stack);
-            var jumpPeakY = Math.max(jumpStartY, relic.getJumpPeakY(stack));
-            var jumpHeight = (float) Math.max(0D, jumpPeakY - jumpStartY);
-            var safeHeight = jumpHeight * 1.1F;
-            var jumpDurationSeconds = spentTicks / 20D;
-
-            ability.getStatisticData().getMetricData("high_jumps_done").addValue(1D);
-            ability.getStatisticData().getMetricData("jump_duration").addValue(jumpDurationSeconds);
-
-            if (jumpHeight > 0F)
-                relicData.getLevelingData().addExperience("jump", "jump_height", jumpHeight * 0.1D);
-
-            event.setDistance(Math.max(0F, event.getDistance() - safeHeight));
-
-            if (ability.getRankModifierData("safe_landing").isEnabled())
-                event.setCanceled(true);
-
-            relic.setTime(stack, 0);
-            relic.setUsedMaxDuration(stack, false);
-            relic.setToggled(stack, false);
-            relic.setJumpStartY(stack, 0D);
-            relic.setJumpPeakY(stack, 0D);
-            relic.setFallingStarted(stack, false);
-        }
-
-        @SubscribeEvent
-        public static void onLivingIncomingDamageDealing(LivingIncomingDamageEvent event) {
-            if (!(event.getSource().getEntity() instanceof Player player) || event.getSource().getDirectEntity() != player || player.level().isClientSide() || event.getEntity() == player || event.getAmount() <= 0F)
-                return;
-
-            var bonus = 0D;
-            BunnyHoppersItem impactRelic = null;
-            ItemStack impactStack = ItemStack.EMPTY;
+            var totalSafeHeight = 0F;
+            var safeLanding = false;
 
             for (var stack : EntityUtils.findEquippedCurios(player, ModItems.BUNNY_HOPPERS.value())) {
                 if (!(stack.getItem() instanceof BunnyHoppersItem relic))
@@ -505,8 +457,61 @@ public class BunnyHoppersItem extends RAWearableRelicItem {
 
                 var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("jump");
 
-                if (!ability.canPlayerUse(player) || !ability.getRankModifierData("impact").isEnabled() || player.onGround() || player.isFallFlying() || player.getAbilities().flying)
+                if (!ability.canPlayerUse(player)) {
+                    relic.clearRuntimeState(stack);
                     continue;
+                }
+
+                var spentTicks = relic.getTime(stack);
+
+                if (spentTicks <= 0)
+                    continue;
+
+                var jumpStartY = relic.getJumpStartY(stack);
+                var jumpPeakY = Math.max(jumpStartY, relic.getJumpPeakY(stack));
+                var jumpHeight = (float) Math.max(0D, jumpPeakY - jumpStartY);
+                var jumpDurationSeconds = spentTicks / 20D;
+
+                ability.getStatisticData().getMetricData("high_jumps_done").addValue(1D);
+                ability.getStatisticData().getMetricData("jump_duration").addValue(jumpDurationSeconds);
+
+                if (jumpHeight > 0F)
+                    relic.getRelicData(player, stack).getLevelingData().addExperience("jump", "jump_height", jumpHeight * 0.1D);
+
+                totalSafeHeight += jumpHeight * 1.1F;
+                safeLanding |= ability.getRankModifierData("safe_landing").isEnabled();
+
+                relic.setTime(stack, 0);
+                relic.setUsedMaxDuration(stack, false);
+                relic.setToggled(stack, false);
+                relic.setJumpStartY(stack, 0D);
+                relic.setJumpPeakY(stack, 0D);
+                relic.setFallingStarted(stack, false);
+            }
+
+            if (totalSafeHeight <= 0F && !safeLanding)
+                return;
+
+            event.setDistance(Math.max(0F, event.getDistance() - totalSafeHeight));
+
+            if (safeLanding)
+                event.setCanceled(true);
+        }
+
+        @SubscribeEvent
+        public static void onLivingIncomingDamageDealing(LivingIncomingDamageEvent event) {
+            if (!(event.getSource().getEntity() instanceof Player player) || event.getSource().getDirectEntity() != player || player.level().isClientSide() || event.getEntity() == player || event.getAmount() <= 0F)
+                return;
+
+            if (player.onGround() || player.isFallFlying() || player.getAbilities().flying)
+                return;
+
+            var bonus = 0D;
+            var baseDamage = event.getAmount();
+
+            for (var entry : RelicStackingUtils.stacks(player, ModItems.BUNNY_HOPPERS.value(), "jump").withRank("impact")) {
+                var stack = entry.stack();
+                var relic = (BunnyHoppersItem) entry.relic();
 
                 var jumpStartY = relic.getJumpStartY(stack);
                 var jumpPeakY = Math.max(jumpStartY, relic.getJumpPeakY(stack));
@@ -514,34 +519,23 @@ public class BunnyHoppersItem extends RAWearableRelicItem {
                 if (relic.getTime(stack) <= 0 || jumpPeakY <= jumpStartY)
                     continue;
 
-                var perBlockBonus = Math.max(0D, ability.getStatData("impact_damage_bonus").getValue());
+                var perBlockBonus = Math.max(0D, entry.stat("impact_damage_bonus"));
                 var climbedBlocks = jumpPeakY - jumpStartY;
                 var localBonus = perBlockBonus * climbedBlocks;
 
-                if (impactRelic == null || localBonus > bonus) {
-                    bonus = localBonus;
-                    impactRelic = relic;
-                    impactStack = stack;
-                }
+                if (localBonus <= 0D)
+                    continue;
+
+                bonus += localBonus;
+
+                entry.addExperience("impact_hit", 1D);
+                entry.addMetric("impact_bonus_damage", baseDamage * localBonus);
             }
 
-            if (bonus <= 0D || impactRelic == null || impactStack.isEmpty())
+            if (bonus <= 0D)
                 return;
 
-            var baseDamage = event.getAmount();
-            var boostedDamage = (float) (baseDamage * (1D + bonus));
-
-            event.setAmount(boostedDamage);
-
-            var relicData = impactRelic.getRelicData(player, impactStack);
-            var ability = relicData.getAbilitiesData().getAbilityData("jump");
-
-            relicData.getLevelingData().addExperience("jump", "impact_hit", 1D);
-
-            var extraDamage = Math.max(0F, boostedDamage - baseDamage);
-
-            if (extraDamage > 0F)
-                ability.getStatisticData().getMetricData("impact_bonus_damage").addValue(extraDamage);
+            event.setAmount((float) (baseDamage * (1D + bonus)));
         }
     }
 }

@@ -204,8 +204,6 @@ public class UniversalAttractorItem extends RAWearableRelicItem {
 
             relicData.getLevelingData().addExperience("magnetism", "pulled_item", 1D);
             ability.getStatisticData().getMetricData("pulled_items_picked").addValue(1D);
-
-            break;
         }
     }
 
@@ -319,8 +317,6 @@ public class UniversalAttractorItem extends RAWearableRelicItem {
 
                 relicData.getLevelingData().addExperience("magnetism", "pulled_xp", 1D);
                 ability.getStatisticData().getMetricData("pulled_xp_picked").addValue(1D);
-
-                break;
             }
         }
     }

@@ -5,6 +5,7 @@ import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -15,7 +16,6 @@ import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
@@ -122,15 +122,9 @@ public class WarpDriveItem extends RAWearableRelicItem {
             if (!stack.is(Items.ENDER_PEARL))
                 return;
 
-            var relicStack = EntityUtils.findEquippedCurio(player, ModItems.WARP_DRIVE.value());
+            var entries = RelicStackingUtils.stacks(player, ModItems.WARP_DRIVE.value(), "warp");
 
-            if (!(relicStack.getItem() instanceof WarpDriveItem relic))
-                return;
-
-            var relicData = relic.getRelicData(player, relicStack);
-            var ability = relicData.getAbilitiesData().getAbilityData("warp");
-
-            if (!ability.canPlayerUse(player))
+            if (entries.isEmpty())
                 return;
 
             if (player.getCooldowns().isOnCooldown(Items.ENDER_PEARL))
@@ -149,7 +143,7 @@ public class WarpDriveItem extends RAWearableRelicItem {
             visualStack.setCount(1);
             pearl.setItem(visualStack);
 
-            if (ability.getRankModifierData("weightless").isEnabled())
+            if (entries.any("weightless"))
                 pearl.setNoGravity(true);
 
             pearl.shootFromRotation(player, player.getXRot(), player.getYRot(), 0F, 1.5F, 1F);
@@ -157,14 +151,17 @@ public class WarpDriveItem extends RAWearableRelicItem {
             level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.ENDER_PEARL_THROW, SoundSource.NEUTRAL, 0.5F,
                     0.4F / (level.getRandom().nextFloat() * 0.4F + 0.8F));
 
-            var cooldownTicks = secondsToTicks(ability.getStatData("cooldown").getValue());
+            var cooldownTicks = secondsToTicks(entries.min("cooldown"));
 
             if (cooldownTicks > 0)
                 player.getCooldowns().addCooldown(Items.ENDER_PEARL, cooldownTicks);
 
             player.awardStat(Stats.ITEM_USED.get(Items.ENDER_PEARL));
-            relicData.getLevelingData().addExperience("warp", "pearl_use", 1D);
-            ability.getStatisticData().getMetricData("pearl_uses").addValue(1D);
+
+            for (var entry : entries) {
+                entry.addExperience("pearl_use", 1D);
+                entry.addMetric("pearl_uses", 1D);
+            }
         }
 
         @SubscribeEvent
@@ -174,36 +171,35 @@ public class WarpDriveItem extends RAWearableRelicItem {
             if (player.level().isClientSide())
                 return;
 
-            var relicStack = EntityUtils.findEquippedCurio(player, ModItems.WARP_DRIVE.value());
+            var entries = RelicStackingUtils.stacks(player, ModItems.WARP_DRIVE.value(), "warp");
 
-            if (!(relicStack.getItem() instanceof WarpDriveItem relic))
+            if (entries.isEmpty())
                 return;
 
-            var relicData = relic.getRelicData(player, relicStack);
-            var ability = relicData.getAbilitiesData().getAbilityData("warp");
+            var pearlDamage = Math.max(0F, event.getAttackDamage());
+            var protecting = entries.withRank("protection");
 
-            if (!ability.canPlayerUse(player))
-                return;
+            if (pearlDamage > 0F && !protecting.isEmpty()) {
+                event.setAttackDamage(0F);
 
-            if (ability.getRankModifierData("protection").isEnabled()) {
-                var pearlDamage = Math.max(0F, event.getAttackDamage());
-
-                if (pearlDamage > 0F) {
-                    event.setAttackDamage(0F);
-                    ability.getStatisticData().getMetricData("protection_damage_avoided").addValue(pearlDamage);
-                }
+                for (var entry : protecting)
+                    entry.addMetric("protection_damage_avoided", pearlDamage);
             }
 
-            if (!ability.getRankModifierData("disorientation").isEnabled())
+            var disorienting = entries.withRank("disorientation");
+
+            if (disorienting.isEmpty())
                 return;
 
-            var radius = Math.max(0D, ability.getStatData("blind_radius").getValue());
-            var durationTicks = secondsToTicks(ability.getStatData("blind_duration").getValue());
+            var radius = Math.max(0D, disorienting.max("blind_radius"));
+            var durationTicks = secondsToTicks(disorienting.sum("blind_duration"));
             var affectedTargets = applyBlindnessAndForget(player, event.getTarget(), radius, durationTicks);
 
             if (affectedTargets > 0) {
-                relicData.getLevelingData().addExperience("warp", "disorient_target", affectedTargets);
-                ability.getStatisticData().getMetricData("disoriented_targets").addValue(affectedTargets);
+                for (var entry : disorienting) {
+                    entry.addExperience("disorient_target", affectedTargets);
+                    entry.addMetric("disoriented_targets", affectedTargets);
+                }
             }
         }
     }

@@ -5,6 +5,7 @@ import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -174,52 +175,27 @@ public class FlamePendantItem extends RAWearableRelicItem {
                 return;
 
             var bonus = 0D;
-            FlamePendantItem bonusRelic = null;
-            ItemStack bonusStack = ItemStack.EMPTY;
-            FlamePendantItem experienceRelic = null;
-            ItemStack experienceStack = ItemStack.EMPTY;
+            var baseDamage = event.getAmount();
+            var entries = RelicStackingUtils.stacks(source, ModItems.FLAME_PENDANT.value(), "fire");
 
-            for (var stack : EntityUtils.findEquippedCurios(source, ModItems.FLAME_PENDANT.value())) {
-                if (!(stack.getItem() instanceof FlamePendantItem relic))
+            for (var entry : entries)
+                entry.addExperience("burning_hit", 1D);
+
+            for (var entry : entries.withRank("burning_damage")) {
+                var value = Math.max(0D, Math.min(1D, entry.stat("burning_damage_bonus")));
+
+                if (value <= 0D)
                     continue;
 
-                var ability = relic.getRelicData(source, stack).getAbilitiesData().getAbilityData("fire");
+                bonus += value;
 
-                if (!ability.canPlayerUse(source))
-                    continue;
-
-                if (experienceRelic == null) {
-                    experienceRelic = relic;
-                    experienceStack = stack;
-                }
-
-                if (!ability.getRankModifierData("burning_damage").isEnabled())
-                    continue;
-
-                var value = Math.max(0D, Math.min(1D, ability.getStatData("burning_damage_bonus").getValue()));
-
-                if (value > bonus) {
-                    bonus = value;
-                    bonusRelic = relic;
-                    bonusStack = stack;
-                }
+                entry.addMetric("burning_bonus_damage", baseDamage * value);
             }
-
-            if (experienceRelic != null && !experienceStack.isEmpty())
-                experienceRelic.getRelicData(source, experienceStack).getLevelingData().addExperience("fire", "burning_hit", 1D);
 
             if (bonus <= 0D)
                 return;
 
-            var baseDamage = event.getAmount();
-            var boostedDamage = (float) (baseDamage * (1D + bonus));
-            var additionalDamage = Math.max(0F, boostedDamage - baseDamage);
-
-            event.setAmount(boostedDamage);
-
-            if (bonusRelic != null && additionalDamage > 0F)
-                bonusRelic.getRelicData(source, bonusStack).getAbilitiesData().getAbilityData("fire")
-                        .getStatisticData().getMetricData("burning_bonus_damage").addValue(additionalDamage);
+            event.setAmount((float) (baseDamage * (1D + bonus)));
         }
     }
 }

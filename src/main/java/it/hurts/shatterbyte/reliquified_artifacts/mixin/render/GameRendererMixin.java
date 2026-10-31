@@ -2,7 +2,7 @@ package it.hurts.shatterbyte.reliquified_artifacts.mixin.render;
 
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.items.hat.NightVisionGogglesItem;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -18,16 +18,18 @@ public class GameRendererMixin {
         if (!(entity instanceof Player player))
             return;
 
-        var stack = EntityUtils.findEquippedCurio(player, ModItems.NIGHT_VISION_GOGGLES.value());
+        var scale = 0D;
+        var found = false;
 
-        if (!(stack.getItem() instanceof NightVisionGogglesItem relic))
-            return;
+        for (var entry : RelicStackingUtils.stacks(player, ModItems.NIGHT_VISION_GOGGLES.value(), "vision", data -> data.getMode().equals("enabled"))) {
+            if (!entry.ability().isMaxLevel() && !((NightVisionGogglesItem) entry.relic()).isNightVision(player.getActiveEffects()))
+                continue;
 
-        var abilityData = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("vision");
+            found = true;
+            scale = Math.max(scale, entry.stat("amount"));
+        }
 
-        if (!abilityData.getMode().equals("enabled") || !abilityData.isMaxLevel() && !relic.isNightVision(player.getActiveEffects()))
-            return;
-
-        cir.setReturnValue((float) abilityData.getStatData("amount").getValue());
+        if (found)
+            cir.setReturnValue((float) scale);
     }
 }

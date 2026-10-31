@@ -7,6 +7,8 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
 import it.hurts.shatterbyte.reliquified_artifacts.network.packets.SteadfastSpikesPacket;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -17,7 +19,6 @@ import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.network.NetworkHandler;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -96,14 +97,16 @@ public class SteadfastSpikesItem extends RAWearableRelicItem {
     }
 
     public static boolean isAnchorActive(Player player) {
-        var stack = EntityUtils.findEquippedCurio(player, ModItems.STEADFAST_SPIKES.value());
+        return isStandingStill(player) && RelicStackingUtils.stacks(player, ModItems.STEADFAST_SPIKES.value(), "resistance").any("anchor");
+    }
 
-        if (!(stack.getItem() instanceof SteadfastSpikesItem relic))
-            return false;
+    private static double getTotalResistance(Player player, RelicStacks stacks) {
+        var total = 0D;
 
-        var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("resistance");
+        for (var entry : stacks)
+            total += getEffectiveResistance(player, entry.stat("modifier"), entry.rank("crouch"), entry.rank("anchor"));
 
-        return ability.canPlayerUse(player) && ability.getRankModifierData("anchor").isEnabled() && isStandingStill(player);
+        return Math.min(1D, total);
     }
 
     private static double getEffectiveResistance(Player player, double baseResistance, boolean crouchUnlocked, boolean anchorUnlocked) {
@@ -129,35 +132,21 @@ public class SteadfastSpikesItem extends RAWearableRelicItem {
             if (!(event.getEntity() instanceof Player player) || player.level().isClientSide() || event.getNewDamage() <= 0F)
                 return;
 
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.STEADFAST_SPIKES.value())) {
-                if (!(stack.getItem() instanceof SteadfastSpikesItem relic))
-                    continue;
-
-                var relicData = relic.getRelicData(player, stack);
-                var ability = relicData.getAbilitiesData().getAbilityData("resistance");
-
-                if (!ability.canPlayerUse(player))
-                    continue;
-
-                relicData.getLevelingData().addExperience("resistance", "damage_taken", 1D);
-            }
+            for (var entry : RelicStackingUtils.stacks(player, ModItems.STEADFAST_SPIKES.value(), "resistance"))
+                entry.addExperience("damage_taken", 1D);
         }
+
         @SubscribeEvent
         public static void onLivingIncomingDamage(LivingIncomingDamageEvent event) {
             if (!(event.getEntity() instanceof Player player) || player.level().isClientSide() || event.getAmount() <= 0F || !isWallSliding(player))
                 return;
 
-            var stack = EntityUtils.findEquippedCurio(player, ModItems.STEADFAST_SPIKES.value());
+            var resistance = 0D;
 
-            if (!(stack.getItem() instanceof SteadfastSpikesItem relic))
-                return;
+            for (var entry : RelicStackingUtils.stacks(player, ModItems.STEADFAST_SPIKES.value(), "wall_slide", data -> data.getMode().equals("enabled")).withRank("damage_resistance"))
+                resistance += Math.max(0D, Math.min(1D, entry.stat("damage_resistance")));
 
-            var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("wall_slide");
-
-            if (!ability.canPlayerUse(player) || !ability.getMode().equals("enabled") || !ability.getRankModifierData("damage_resistance").isEnabled())
-                return;
-
-            var resistance = Math.max(0D, Math.min(1D, ability.getStatData("damage_resistance").getValue()));
+            resistance = Math.min(1D, resistance);
 
             if (resistance <= 0D)
                 return;
@@ -170,20 +159,7 @@ public class SteadfastSpikesItem extends RAWearableRelicItem {
             if (!(event.getEntity() instanceof Player player))
                 return;
 
-            var stack = EntityUtils.findEquippedCurio(player, ModItems.STEADFAST_SPIKES.value());
-
-            if (!(stack.getItem() instanceof SteadfastSpikesItem relic))
-                return;
-
-            var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("resistance");
-
-            if (!ability.canPlayerUse(player))
-                return;
-
-            var resistance = getEffectiveResistance(player,
-                    ability.getStatData("modifier").getValue(),
-                    ability.getRankModifierData("crouch").isEnabled(),
-                    ability.getRankModifierData("anchor").isEnabled());
+            var resistance = getTotalResistance(player, RelicStackingUtils.stacks(player, ModItems.STEADFAST_SPIKES.value(), "resistance"));
 
             if (resistance <= 0D)
                 return;
@@ -200,20 +176,7 @@ public class SteadfastSpikesItem extends RAWearableRelicItem {
                     || player.isInWater() || player.isInLava() || player.isSwimming())
                 return;
 
-            var stack = EntityUtils.findEquippedCurio(player, ModItems.STEADFAST_SPIKES.value());
-
-            if (!(stack.getItem() instanceof SteadfastSpikesItem relic))
-                return;
-
-            var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("resistance");
-
-            if (!ability.canPlayerUse(player))
-                return;
-
-            var resistance = getEffectiveResistance(player,
-                    ability.getStatData("modifier").getValue(),
-                    ability.getRankModifierData("crouch").isEnabled(),
-                    ability.getRankModifierData("anchor").isEnabled());
+            var resistance = getTotalResistance(player, RelicStackingUtils.stacks(player, ModItems.STEADFAST_SPIKES.value(), "resistance"));
 
             if (resistance <= 0D)
                 return;

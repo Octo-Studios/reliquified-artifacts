@@ -9,6 +9,8 @@ import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
 import it.hurts.shatterbyte.reliquified_artifacts.network.packets.FlamingoSwimPacket;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -22,6 +24,7 @@ import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.network.NetworkHandler;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
+import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.entity.Pose;
@@ -36,10 +39,11 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.common.NeoForgeMod;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
+import top.theillusivec4.curios.api.CuriosApi;
 import top.theillusivec4.curios.api.SlotContext;
+import top.theillusivec4.curios.api.SlotResult;
 
 public class HeliumFlamingoItem extends RAWearableRelicItem {
-
     private static final double STATIONARY_HORIZONTAL_SPEED_SQR = 0.0016D;
     private static final double STATIONARY_VERTICAL_SPEED = 0.04D;
     private static final double STATIONARY_POSITION_DELTA_SQR = 1.0E-6D;
@@ -108,7 +112,7 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
             if (!player.level().isClientSide())
                 setWaterTakeoffReady(stack, false);
 
-            disableHover(player, stack, true);
+            disableHover(slotContext, stack, true);
             return;
         }
 
@@ -117,7 +121,7 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
                 setWaterTakeoffReady(stack, true);
 
             if (getWaterTakeoffReady(stack) && !getToggled(stack) && player.isInWater() && !player.isUnderWater()
-                    && getTime(stack) < getMaxHoverSeconds(player, stack) && trySetHovering(player, stack, true)) {
+                    && getTime(stack) < getMaxHoverSeconds(player, stack) && trySetHovering(slotContext, stack, true)) {
                 setWaterTakeoffReady(stack, false);
             }
 
@@ -126,21 +130,21 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
         }
 
         if (isHoverResetState(player)) {
-            disableHover(player, stack, true);
+            disableHover(slotContext, stack, true);
             return;
         }
 
         if (!getToggled(stack)) {
-            EntityUtils.removeAttribute(player, stack, Attributes.GRAVITY, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            EntityUtils.removeAttribute(slotContext, stack, Attributes.GRAVITY, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
             return;
         }
 
         if (getTime(stack) >= getMaxHoverSeconds(player, stack)) {
-            disableHover(player, stack, false);
+            disableHover(slotContext, stack, false);
             return;
         }
 
-        EntityUtils.resetAttribute(player, stack, Attributes.GRAVITY, -1F, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+        EntityUtils.resetAttribute(slotContext, stack, Attributes.GRAVITY, -1F, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
 
         player.fallDistance = 0F;
 
@@ -149,13 +153,13 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
             ability.getStatisticData().getMetricData("hover_duration").addValue(1D);
         }
 
-        if (!shouldConsumeHoverTime(player, ability.getRankModifierData("efficient_hover").isEnabled()) || player.tickCount % 20 != 0)
+        if (!shouldConsumeHoverTime(player, ability.getRankModifierData("efficient_hover").isEnabled()) || player.tickCount % 20 != 0 || !isTimeConsumer(player, stack))
             return;
 
         addTime(stack, 1);
 
         if (getTime(stack) >= getMaxHoverSeconds(player, stack))
-            disableHover(player, stack, false);
+            disableHover(slotContext, stack, false);
     }
 
     @Override
@@ -168,21 +172,78 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
         if (!player.level().isClientSide())
             setWaterTakeoffReady(stack, false);
 
-        disableHover(player, stack, true);
+        disableHover(slotContext, stack, true);
     }
 
-    public boolean trySetHovering(Player player, ItemStack stack, boolean toggled) {
+    private boolean isTimeConsumer(Player player, ItemStack stack) {
+        for (var other : EntityUtils.findEquippedCurios(player, ModItems.HELIUM_FLAMINGO.value())) {
+            if (!(other.getItem() instanceof HeliumFlamingoItem relic) || !relic.getToggled(other) || relic.getTime(other) >= relic.getMaxHoverSeconds(player, other))
+                continue;
+
+            return other == stack;
+        }
+
+        return false;
+    }
+
+    public static boolean isAnyToggled(Player player) {
+        for (var stack : EntityUtils.findEquippedCurios(player, ModItems.HELIUM_FLAMINGO.value())) {
+            if (stack.getItem() instanceof HeliumFlamingoItem relic && relic.getToggled(stack))
+                return true;
+        }
+
+        return false;
+    }
+
+    public static boolean hasHoverTime(Player player) {
+        for (var stack : EntityUtils.findEquippedCurios(player, ModItems.HELIUM_FLAMINGO.value())) {
+            if (stack.getItem() instanceof HeliumFlamingoItem relic && relic.getTime(stack) < relic.getMaxHoverSeconds(player, stack))
+                return true;
+        }
+
+        return false;
+    }
+
+    public static boolean isAnyHovering(Player player) {
+        for (var stack : EntityUtils.findEquippedCurios(player, ModItems.HELIUM_FLAMINGO.value())) {
+            if (stack.getItem() instanceof HeliumFlamingoItem relic && relic.isHovering(player, stack))
+                return true;
+        }
+
+        return false;
+    }
+
+    public static boolean trySetHoveringAll(Player player, boolean toggled) {
+        var result = false;
+
+        for (var slot : getSlots(player)) {
+            if (slot.stack().getItem() instanceof HeliumFlamingoItem relic)
+                result |= relic.trySetHovering(slot.slotContext(), slot.stack(), toggled);
+        }
+
+        return result;
+    }
+
+    private static List<SlotResult> getSlots(Player player) {
+        return CuriosApi.getCuriosInventory(player)
+                .map(inventory -> inventory.findCurios(ModItems.HELIUM_FLAMINGO.value()))
+                .orElse(List.of());
+    }
+
+    public boolean trySetHovering(SlotContext slotContext, ItemStack stack, boolean toggled) {
+        var player = (Player) slotContext.entity();
+
         var ability = this.getRelicData(player, stack).getAbilitiesData().getAbilityData("flying");
 
         if (!ability.canPlayerUse(player)) {
-            disableHover(player, stack, true);
+            disableHover(slotContext, stack, true);
             return false;
         }
 
         if (!toggled) {
             setToggled(stack, false);
             setWaterTakeoffReady(stack, false);
-            EntityUtils.removeAttribute(player, stack, Attributes.GRAVITY, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            EntityUtils.removeAttribute(slotContext, stack, Attributes.GRAVITY, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
 
             return true;
         }
@@ -192,7 +253,7 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
 
         setToggled(stack, true);
         setWaterTakeoffReady(stack, false);
-        EntityUtils.resetAttribute(player, stack, Attributes.GRAVITY, -1F, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+        EntityUtils.resetAttribute(slotContext, stack, Attributes.GRAVITY, -1F, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
         player.fallDistance = 0F;
 
         return true;
@@ -244,14 +305,14 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
         return player.onGround() || (player.isInLiquid() && !canHoverFromLiquidSurface(player)) || player.isFallFlying() || player.getAbilities().flying;
     }
 
-    private void disableHover(Player player, ItemStack stack, boolean resetTime) {
+    private void disableHover(SlotContext slotContext, ItemStack stack, boolean resetTime) {
         setToggled(stack, false);
 
         if (resetTime)
             setTime(stack, 0);
 
-        EntityUtils.removeAttribute(player, stack, Attributes.GRAVITY, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
-        EntityUtils.removeAttribute(player, stack, NeoForgeMod.SWIM_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+        EntityUtils.removeAttribute(slotContext, stack, Attributes.GRAVITY, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+        EntityUtils.removeAttribute(slotContext, stack, NeoForgeMod.SWIM_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
     }
 
     public boolean getToggled(ItemStack stack) {
@@ -295,9 +356,7 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
             if (player == null || player.getForcedPose() != Pose.SWIMMING)
                 return;
 
-            var stack = EntityUtils.findEquippedCurio(player, ModItems.HELIUM_FLAMINGO.value());
-
-            if (!(stack.getItem() instanceof HeliumFlamingoItem relic) || !relic.isHovering(player, stack))
+            if (!isAnyHovering(player))
                 player.setForcedPose(null);
         }
 
@@ -311,7 +370,7 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
 
             var stack = EntityUtils.findEquippedCurio(player, ModItems.HELIUM_FLAMINGO.value());
 
-            if (minecraft.screen != null || event.getAction() != 1 || !(stack.getItem() instanceof HeliumFlamingoItem relic)
+            if (minecraft.screen != null || event.getAction() != 1 || !(stack.getItem() instanceof HeliumFlamingoItem)
                     || event.getKey() != minecraft.options.keyJump.getKey().getValue())
                 return;
 
@@ -326,14 +385,14 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
             }
 
             if (player.mayFly()) {
-                if (relic.getToggled(stack))
+                if (isAnyToggled(player))
                     NetworkHandler.sendToServer(new FlamingoSwimPacket(false));
 
                 waitingStopPress = false;
                 return;
             }
 
-            if (relic.getToggled(stack)) {
+            if (isAnyToggled(player)) {
                 var ticksSinceLastPress = player.tickCount - lastStopPressTick;
 
                 if (waitingStopPress && ticksSinceLastPress <= STOP_DOUBLE_PRESS_WINDOW_TICKS) {
@@ -349,9 +408,8 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
 
             waitingStopPress = false;
 
-            if (relic.getTime(stack) >= relic.getMaxHoverSeconds(player, stack))
+            if (!hasHoverTime(player))
                 return;
-
 
             NetworkHandler.sendToServer(new FlamingoSwimPacket(true));
         }
@@ -362,22 +420,34 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
         @SubscribeEvent
         public static void onSwimAir(PlayerSwimEvent event) {
             var player = event.getEntity();
-            var stack = EntityUtils.findEquippedCurio(player, ModItems.HELIUM_FLAMINGO.value());
+            var copies = getSlots(player);
+            var hovering = false;
 
-            if (!(stack.getItem() instanceof HeliumFlamingoItem relic)) {
-                if (player.getForcedPose() == Pose.SWIMMING)
-                    player.setForcedPose(null);
+            for (var slot : copies) {
+                var stack = slot.stack();
 
-                return;
+                if (!(stack.getItem() instanceof HeliumFlamingoItem relic))
+                    continue;
+
+                var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("flying");
+
+                if (!ability.canPlayerUse(player) || !relic.isHovering(player, stack)) {
+                    EntityUtils.removeAttribute(slot.slotContext(), stack, NeoForgeMod.SWIM_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+                    EntityUtils.removeAttribute(slot.slotContext(), stack, Attributes.GRAVITY, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+
+                    continue;
+                }
+
+                hovering = true;
+
+                var speedBonus = Math.max(0D, ability.getStatData("speed_bonus").getValue());
+
+                EntityUtils.applyAttribute(slot.slotContext(), stack, NeoForgeMod.SWIM_SPEED, (float) speedBonus, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
             }
 
-            var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("flying");
-
-            if (!ability.canPlayerUse(player) || !relic.isHovering(player, stack)) {
-                event.setResult(EventResult.PASS);
-
-                EntityUtils.removeAttribute(player, stack, NeoForgeMod.SWIM_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
-                EntityUtils.removeAttribute(player, stack, Attributes.GRAVITY, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            if (!hovering) {
+                if (!copies.isEmpty())
+                    event.setResult(EventResult.PASS);
 
                 player.setForcedPose(null);
 
@@ -385,10 +455,6 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
             }
 
             event.setResult(EventResult.SUCCESS);
-
-            var speedBonus = Math.max(0D, ability.getStatData("speed_bonus").getValue());
-
-            EntityUtils.applyAttribute(player, stack, NeoForgeMod.SWIM_SPEED, (float) speedBonus, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
 
             player.setForcedPose(Pose.SWIMMING);
         }
@@ -402,40 +468,26 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
                 return;
 
             var bonus = 0D;
-            HeliumFlamingoItem bestRelic = null;
-            ItemStack bestStack = ItemStack.EMPTY;
+            var baseDamage = event.getAmount();
 
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.HELIUM_FLAMINGO.value())) {
-                if (!(stack.getItem() instanceof HeliumFlamingoItem relic) || !relic.isHovering(player, stack))
+            for (var entry : RelicStackingUtils.stacks(player, ModItems.HELIUM_FLAMINGO.value(), "flying").withRank("aerial_archery")) {
+                if (!((HeliumFlamingoItem) entry.relic()).isHovering(player, entry.stack()))
                     continue;
 
-                var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("flying");
+                var localBonus = Math.max(0D, entry.stat("ranged_damage_bonus"));
 
-                if (!ability.canPlayerUse(player) || !ability.getRankModifierData("aerial_archery").isEnabled())
+                if (localBonus <= 0D)
                     continue;
 
-                var localBonus = Math.max(0D, ability.getStatData("ranged_damage_bonus").getValue());
+                bonus += localBonus;
 
-                if (localBonus > bonus) {
-                    bonus = localBonus;
-                    bestRelic = relic;
-                    bestStack = stack;
-                }
+                entry.addMetric("aerial_archery_bonus_damage", baseDamage * localBonus);
             }
 
             if (bonus <= 0D)
                 return;
 
-            var baseDamage = event.getAmount();
-            var boostedDamage = (float) (baseDamage * (1D + bonus));
-            var extraDamage = Math.max(0F, boostedDamage - baseDamage);
-
-            event.setAmount(boostedDamage);
-
-            if (bestRelic != null && extraDamage > 0F) {
-                var ability = bestRelic.getRelicData(player, bestStack).getAbilitiesData().getAbilityData("flying");
-                ability.getStatisticData().getMetricData("aerial_archery_bonus_damage").addValue(extraDamage);
-            }
+            event.setAmount((float) (baseDamage * (1D + bonus)));
         }
 
         @SubscribeEvent
@@ -444,40 +496,36 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
                 return;
 
             var reduction = 0D;
-            HeliumFlamingoItem bestRelic = null;
-            ItemStack bestStack = ItemStack.EMPTY;
+            var baseDamage = event.getAmount();
+            var entries = new java.util.ArrayList<RelicStacks.Entry>();
 
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.HELIUM_FLAMINGO.value())) {
-                if (!(stack.getItem() instanceof HeliumFlamingoItem relic) || !relic.isHovering(player, stack))
+            for (var entry : RelicStackingUtils.stacks(player, ModItems.HELIUM_FLAMINGO.value(), "flying").withRank("aerial_guard")) {
+                if (!((HeliumFlamingoItem) entry.relic()).isHovering(player, entry.stack()))
                     continue;
 
-                var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("flying");
+                var localReduction = Math.max(0D, Math.min(1D, entry.stat("resistance")));
 
-                if (!ability.canPlayerUse(player) || !ability.getRankModifierData("aerial_guard").isEnabled())
+                if (localReduction <= 0D)
                     continue;
 
-                var localReduction = Math.max(0D, Math.min(1D, ability.getStatData("resistance").getValue()));
-
-                if (localReduction > reduction) {
-                    reduction = localReduction;
-                    bestRelic = relic;
-                    bestStack = stack;
-                }
+                reduction += localReduction;
+                entries.add(entry);
             }
 
             if (reduction <= 0D)
                 return;
 
-            var baseDamage = event.getAmount();
+            var total = reduction;
+
+            reduction = Math.min(1D, reduction);
+
             var reducedDamage = (float) Math.max(0D, baseDamage * (1D - reduction));
             var blockedDamage = Math.max(0F, baseDamage - reducedDamage);
 
             event.setAmount(reducedDamage);
 
-            if (bestRelic != null && blockedDamage > 0F) {
-                var ability = bestRelic.getRelicData(player, bestStack).getAbilitiesData().getAbilityData("flying");
-                ability.getStatisticData().getMetricData("aerial_guard_damage_reduced").addValue(blockedDamage);
-            }
+            for (var entry : entries)
+                entry.addMetric("aerial_guard_damage_reduced", blockedDamage * Math.max(0D, Math.min(1D, entry.stat("resistance"))) / total);
         }
     }
 }

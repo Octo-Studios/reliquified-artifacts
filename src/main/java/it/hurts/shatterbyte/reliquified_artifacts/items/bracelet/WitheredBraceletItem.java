@@ -5,6 +5,7 @@ import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -232,8 +233,7 @@ public class WitheredBraceletItem extends RAWearableRelicItem {
             var spreadDuration = 0;
             var spreadRadius = 0D;
             var spreadAmplifier = 0;
-            WitheredBraceletItem spreadRelic = null;
-            ItemStack spreadStack = ItemStack.EMPTY;
+            var spreaders = new java.util.ArrayList<ItemStack>();
 
             for (var stack : EntityUtils.findEquippedCurios(owner, ModItems.WITHERED_BRACELET.value())) {
                 if (!(stack.getItem() instanceof WitheredBraceletItem relic))
@@ -248,17 +248,15 @@ public class WitheredBraceletItem extends RAWearableRelicItem {
                 var localRadius = Math.max(0D, ability.getStatData("spread_radius").getValue());
                 var localAmplifier = Math.max(0, (int) MathUtils.round(ability.getStatData("wither_level").getValue(), 0) - 1);
 
-                if (localRadius > spreadRadius || localRadius == spreadRadius && localDuration > spreadDuration || localRadius == spreadRadius && localDuration == spreadDuration && localAmplifier > spreadAmplifier) {
-                    spreadRelic = relic;
-                    spreadStack = stack;
-                }
+                if (localDuration > 0 && localRadius > 0D)
+                    spreaders.add(stack);
 
                 spreadDuration = Math.max(spreadDuration, localDuration);
-                spreadRadius = Math.max(spreadRadius, localRadius);
+                spreadRadius += localRadius;
                 spreadAmplifier = Math.max(spreadAmplifier, localAmplifier);
             }
 
-            if (spreadDuration <= 0 || spreadRadius <= 0D || spreadRelic == null || spreadStack.isEmpty())
+            if (spreadDuration <= 0 || spreadRadius <= 0D || spreaders.isEmpty())
                 return;
 
             var radiusSq = spreadRadius * spreadRadius;
@@ -272,8 +270,10 @@ public class WitheredBraceletItem extends RAWearableRelicItem {
                     newWitheredTargets++;
             }
 
-            if (newWitheredTargets > 0)
-                awardNewWitherTarget(spreadRelic, owner, spreadStack, newWitheredTargets);
+            if (newWitheredTargets > 0) {
+                for (var spreadStack : spreaders)
+                    awardNewWitherTarget((WitheredBraceletItem) spreadStack.getItem(), owner, spreadStack, newWitheredTargets);
+            }
         }
 
         @SubscribeEvent
@@ -288,37 +288,16 @@ public class WitheredBraceletItem extends RAWearableRelicItem {
             if (owner == null || !owner.isAlive())
                 return;
 
-            ItemStack leechStack = ItemStack.EMPTY;
-            WitheredBraceletItem leechRelic = null;
+            for (var entry : RelicStackingUtils.stacks(owner, ModItems.WITHERED_BRACELET.value(), "withering").withRank("leech")) {
+                var healthBefore = owner.getHealth();
 
-            for (var stack : EntityUtils.findEquippedCurios(owner, ModItems.WITHERED_BRACELET.value())) {
-                if (!(stack.getItem() instanceof WitheredBraceletItem relic))
-                    continue;
+                owner.heal(event.getNewDamage());
 
-                var ability = relic.getRelicData(owner, stack).getAbilitiesData().getAbilityData("withering");
+                var healed = Math.max(0F, owner.getHealth() - healthBefore);
 
-                if (!ability.canPlayerUse(owner) || !ability.getRankModifierData("leech").isEnabled())
-                    continue;
-
-                leechRelic = relic;
-                leechStack = stack;
-                break;
+                if (healed > 0F)
+                    entry.addMetric("leech_healing_done", healed);
             }
-
-            if (leechRelic == null || leechStack.isEmpty())
-                return;
-
-            var healthBefore = owner.getHealth();
-
-            owner.heal(event.getNewDamage());
-
-            var healed = Math.max(0F, owner.getHealth() - healthBefore);
-
-            if (healed <= 0F)
-                return;
-
-            leechRelic.getRelicData(owner, leechStack).getAbilitiesData().getAbilityData("withering")
-                    .getStatisticData().getMetricData("leech_healing_done").addValue(healed);
         }
     }
 }

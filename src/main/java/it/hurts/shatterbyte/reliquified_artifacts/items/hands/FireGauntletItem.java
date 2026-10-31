@@ -249,14 +249,14 @@ public class FireGauntletItem extends RAWearableRelicItem {
                 if (ability.getRankModifierData("burning_damage").isEnabled()) {
                     var value = Math.max(0D, Math.min(1D, ability.getStatData("burning_damage_bonus").getValue()));
 
-                    burningDamageBonus = Math.max(burningDamageBonus, value);
+                    burningDamageBonus += value;
                 }
 
                 if (ability.getRankModifierData("spread").isEnabled()) {
                     var localSpreadRadius = Math.max(0D, ability.getStatData("spread_radius").getValue());
                     var localSpreadFireDuration = Math.max(0D, ability.getStatData("spread_fire_duration").getValue());
 
-                    spreadRadius = Math.max(spreadRadius, localSpreadRadius);
+                    spreadRadius += localSpreadRadius;
                     spreadFireDuration = Math.max(spreadFireDuration, localSpreadFireDuration);
 
                     if (localSpreadRadius > spreadSourceRadius || localSpreadRadius == spreadSourceRadius && localSpreadFireDuration > spreadSourceDuration) {
@@ -326,9 +326,11 @@ public class FireGauntletItem extends RAWearableRelicItem {
                 var damage = Math.max(0D, ability.getStatData("spark_damage").getValue());
                 var fireDuration = Math.max(0D, ability.getStatData("spark_fire_duration").getValue());
 
-                if (count > sparkCount) {
-                    sparkCount = count;
-                    sparkStack = stack;
+                if (count > 0) {
+                    sparkCount += count;
+
+                    if (sparkStack.isEmpty())
+                        sparkStack = stack;
                 }
 
                 sparkDamage = Math.max(sparkDamage, damage);

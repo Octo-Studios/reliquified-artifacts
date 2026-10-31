@@ -6,6 +6,7 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -95,21 +96,21 @@ public class VampiricGloveItem extends RAWearableRelicItem {
 
         if (!ability.canPlayerUse(player)) {
             clearState(stack);
-            removeAbsorptionCap(player, stack);
+            removeAbsorptionCap(slotContext, stack);
             return;
         }
 
         if (!ability.getRankModifierData("overheal_absorption").isEnabled()) {
-            removeAbsorptionCap(player, stack);
+            removeAbsorptionCap(slotContext, stack);
             return;
         }
 
         var cap = Math.max(0D, ability.getStatData("overheal_absorption_cap").getValue());
 
         if (cap <= 0D)
-            removeAbsorptionCap(player, stack);
+            removeAbsorptionCap(slotContext, stack);
         else
-            setAbsorptionCap(player, stack, cap);
+            setAbsorptionCap(slotContext, stack, cap);
     }
 
     @Override
@@ -120,7 +121,7 @@ public class VampiricGloveItem extends RAWearableRelicItem {
             return;
 
         clearState(stack);
-        removeAbsorptionCap(player, stack);
+        removeAbsorptionCap(slotContext, stack);
 
         if (player.level().isClientSide())
             return;
@@ -153,14 +154,18 @@ public class VampiricGloveItem extends RAWearableRelicItem {
         setLastAttackTick(stack, -1L);
     }
 
-    private void setAbsorptionCap(Player player, ItemStack stack, double cap) {
+    private void setAbsorptionCap(SlotContext slotContext, ItemStack stack, double cap) {
+        var player = slotContext.entity();
+
         if (player.getAttribute(Attributes.MAX_ABSORPTION) != null)
-            EntityUtils.resetAttribute(player, stack, Attributes.MAX_ABSORPTION, (float) Math.max(0D, cap), AttributeModifier.Operation.ADD_VALUE);
+            EntityUtils.resetAttribute(slotContext, stack, Attributes.MAX_ABSORPTION, (float) Math.max(0D, cap), AttributeModifier.Operation.ADD_VALUE);
     }
 
-    private void removeAbsorptionCap(Player player, ItemStack stack) {
+    private void removeAbsorptionCap(SlotContext slotContext, ItemStack stack) {
+        var player = slotContext.entity();
+
         if (player.getAttribute(Attributes.MAX_ABSORPTION) != null)
-            EntityUtils.removeAttribute(player, stack, Attributes.MAX_ABSORPTION, AttributeModifier.Operation.ADD_VALUE);
+            EntityUtils.removeAttribute(slotContext, stack, Attributes.MAX_ABSORPTION, AttributeModifier.Operation.ADD_VALUE);
     }
 
     private static long secondsToTicks(double seconds) {
@@ -218,11 +223,9 @@ public class VampiricGloveItem extends RAWearableRelicItem {
 
             var gameTime = player.level().getGameTime();
             var killed = !event.getEntity().isAlive() || event.getEntity().getHealth() <= 0F;
-            var bestHealing = 0D;
-            var bestOverhealCap = 0D;
-            var bestUsesOverheal = false;
-            ItemStack bestStack = ItemStack.EMPTY;
-            VampiricGloveItem bestRelic = null;
+            var totalHealing = 0D;
+            var totalOverhealCap = 0D;
+            var healingEntries = new java.util.LinkedHashMap<RelicStacks.Entry, Double>();
 
             for (var stack : EntityUtils.findEquippedCurios(player, ModItems.VAMPIRIC_GLOVE.value())) {
                 if (!(stack.getItem() instanceof VampiricGloveItem relic))
@@ -232,19 +235,7 @@ public class VampiricGloveItem extends RAWearableRelicItem {
 
                 if (!ability.canPlayerUse(player)) {
                     relic.clearState(stack);
-                    relic.removeAbsorptionCap(player, stack);
                     continue;
-                }
-
-                if (ability.getRankModifierData("overheal_absorption").isEnabled()) {
-                    var cap = Math.max(0D, ability.getStatData("overheal_absorption_cap").getValue());
-
-                    if (cap > 0D)
-                        relic.setAbsorptionCap(player, stack, cap);
-                    else
-                        relic.removeAbsorptionCap(player, stack);
-                } else {
-                    relic.removeAbsorptionCap(player, stack);
                 }
 
                 var streak = 0;
@@ -282,44 +273,35 @@ public class VampiricGloveItem extends RAWearableRelicItem {
                     healing += player.getMaxHealth() * killHeal;
                 }
 
-                if (healing > bestHealing || (healing == bestHealing && ability.getRankModifierData("overheal_absorption").isEnabled() && !bestUsesOverheal)) {
-                    bestHealing = healing;
-                    bestUsesOverheal = ability.getRankModifierData("overheal_absorption").isEnabled();
-                    bestOverhealCap = bestUsesOverheal ? Math.max(0D, ability.getStatData("overheal_absorption_cap").getValue()) : 0D;
-                    bestStack = stack;
-                    bestRelic = relic;
-                }
+                if (healing <= 0D)
+                    continue;
+
+                totalHealing += healing;
+
+                if (ability.getRankModifierData("overheal_absorption").isEnabled())
+                    totalOverhealCap += Math.max(0D, ability.getStatData("overheal_absorption_cap").getValue());
+
+                healingEntries.put(new RelicStacks.Entry(player, stack, relic, ability), healing);
             }
 
-            if (bestHealing <= 0D)
+            if (totalHealing <= 0D)
                 return;
 
-            HealResult result;
-
-            if (!bestUsesOverheal || bestOverhealCap <= 0D) {
-                result = healWithOverflow(player, bestHealing, 0D);
-            } else {
-                if (bestRelic != null && !bestStack.isEmpty())
-                    bestRelic.setAbsorptionCap(player, bestStack, bestOverhealCap);
-
-                result = healWithOverflow(player, bestHealing, bestOverhealCap);
-            }
-
-            if (bestRelic == null || bestStack.isEmpty())
-                return;
-
-            var relicData = bestRelic.getRelicData(player, bestStack);
-            var ability = relicData.getAbilitiesData().getAbilityData("vampire");
+            var result = healWithOverflow(player, totalHealing, totalOverhealCap);
             var healedHealth = Math.max(0D, result.healedHealth());
             var gainedAbsorption = Math.max(0D, result.gainedAbsorption());
 
-            if (healedHealth > 0D) {
-                relicData.getLevelingData().addExperience("vampire", "healing_done", healedHealth);
-                ability.getStatisticData().getMetricData("healing_done").addValue(healedHealth);
-            }
+            for (var contribution : healingEntries.entrySet()) {
+                var share = contribution.getValue() / totalHealing;
 
-            if (gainedAbsorption > 0D)
-                ability.getStatisticData().getMetricData("absorption_gained").addValue(gainedAbsorption);
+                if (healedHealth > 0D) {
+                    contribution.getKey().addExperience("healing_done", healedHealth * share);
+                    contribution.getKey().addMetric("healing_done", healedHealth * share);
+                }
+
+                if (gainedAbsorption > 0D)
+                    contribution.getKey().addMetric("absorption_gained", gainedAbsorption * share);
+            }
         }
     }
 }

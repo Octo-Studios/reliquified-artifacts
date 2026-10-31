@@ -3,6 +3,7 @@ package it.hurts.shatterbyte.reliquified_artifacts.items.hat;
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -16,7 +17,6 @@ import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.items.relics.base.data.leveling.LevelingTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
@@ -189,28 +189,19 @@ public class NightVisionGogglesItem extends RAWearableRelicItem {
             if (!(event.getEntity() instanceof Player player) || player.level().isClientSide() || !(event.getSource().getEntity() instanceof LivingEntity))
                 return;
 
-            var stack = EntityUtils.findEquippedCurio(player, ModItems.NIGHT_VISION_GOGGLES.value());
+            var darkness = getDarknessFactor(player);
 
-            if (!(stack.getItem() instanceof NightVisionGogglesItem relic))
-                return;
+            for (var entry : RelicStackingUtils.stacks(player, ModItems.NIGHT_VISION_GOGGLES.value(), "vision", data -> data.getMode().equals("enabled")).withRank("evasion")) {
+                var chance = Math.max(0D, Math.min(1D, entry.stat("miss_chance"))) * darkness;
 
-            var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("vision");
+                if (chance > 0D && player.getRandom().nextDouble() <= chance) {
+                    event.setCanceled(true);
+                    entry.addMetric("evasion_misses", 1D);
+                    entry.addMetric("evasion_damage_avoided", event.getAmount());
+                    entry.addExperience("evasion_miss", 1D);
 
-            if (!ability.canPlayerUse(player) || !ability.getMode().equals("enabled") || !ability.getRankModifierData("evasion").isEnabled())
-                return;
-
-            var baseChance = Math.max(0D, Math.min(1D, ability.getStatData("miss_chance").getValue()));
-
-            if (baseChance <= 0D)
-                return;
-
-            var chance = baseChance * getDarknessFactor(player);
-
-            if (chance > 0D && player.getRandom().nextDouble() <= chance) {
-                event.setCanceled(true);
-                ability.getStatisticData().getMetricData("evasion_misses").addValue(1D);
-                ability.getStatisticData().getMetricData("evasion_damage_avoided").addValue(event.getAmount());
-                relic.getRelicData(player, stack).getLevelingData().addExperience("vision", "evasion_miss", 1D);
+                    return;
+                }
             }
         }
 
@@ -219,33 +210,23 @@ public class NightVisionGogglesItem extends RAWearableRelicItem {
             if (!(event.getSource().getEntity() instanceof Player player) || player.level().isClientSide() || event.getEntity() == player)
                 return;
 
-            var stack = EntityUtils.findEquippedCurio(player, ModItems.NIGHT_VISION_GOGGLES.value());
+            var darkness = getDarknessFactor(player);
+            var baseDamage = event.getAmount();
+            var bonus = 0D;
 
-            if (!(stack.getItem() instanceof NightVisionGogglesItem relic))
-                return;
+            for (var entry : RelicStackingUtils.stacks(player, ModItems.NIGHT_VISION_GOGGLES.value(), "vision", data -> data.getMode().equals("enabled")).withRank("ambush")) {
+                var localBonus = Math.max(0D, entry.stat("damage_bonus")) * darkness;
 
-            var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("vision");
+                if (localBonus <= 0D)
+                    continue;
 
-            if (!ability.canPlayerUse(player) || !ability.getMode().equals("enabled") || !ability.getRankModifierData("ambush").isEnabled())
-                return;
+                bonus += localBonus;
 
-            var baseBonus = Math.max(0D, ability.getStatData("damage_bonus").getValue());
-
-            if (baseBonus <= 0D)
-                return;
-
-            var bonus = baseBonus * getDarknessFactor(player);
-
-            if (bonus > 0D) {
-                var baseDamage = event.getAmount();
-                var boostedDamage = (float) (baseDamage * (1D + bonus));
-                var additionalDamage = Math.max(0F, boostedDamage - baseDamage);
-
-                event.setAmount(boostedDamage);
-
-                if (additionalDamage > 0F)
-                    ability.getStatisticData().getMetricData("ambush_bonus_damage").addValue(additionalDamage);
+                entry.addMetric("ambush_bonus_damage", baseDamage * localBonus);
             }
+
+            if (bonus > 0D)
+                event.setAmount((float) (baseDamage * (1D + bonus)));
         }
     }
 
@@ -256,14 +237,7 @@ public class NightVisionGogglesItem extends RAWearableRelicItem {
             if (!(event.getCamera().getEntity() instanceof Player player))
                 return;
 
-            var stack = EntityUtils.findEquippedCurio(player, ModItems.NIGHT_VISION_GOGGLES.value());
-
-            if (!(stack.getItem() instanceof NightVisionGogglesItem relic))
-                return;
-
-            var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("vision");
-
-            if (!ability.canPlayerUse(player) || !ability.getMode().equals("enabled") || !ability.getRankModifierData("clarity").isEnabled())
+            if (RelicStackingUtils.stacks(player, ModItems.NIGHT_VISION_GOGGLES.value(), "vision", data -> data.getMode().equals("enabled")).withRank("clarity").isEmpty())
                 return;
 
             event.setNearPlaneDistance(-8F);

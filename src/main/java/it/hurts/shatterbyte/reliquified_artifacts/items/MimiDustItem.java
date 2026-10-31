@@ -8,6 +8,8 @@ import it.hurts.sskirillss.relics.items.misc.CreativeContentConstructor;
 import it.hurts.sskirillss.relics.items.misc.ICreativeTabContent;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.ParticleUtils;
+import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
@@ -67,8 +69,8 @@ public class MimiDustItem extends Item implements ICreativeTabContent {
 
         var multiplier = (float) Math.pow(count, 1.7);
 
-        EntityUtils.applyAttribute(mimic, ItemStack.EMPTY, Attributes.ATTACK_DAMAGE, multiplier, AttributeModifier.Operation.ADD_VALUE);
-        EntityUtils.applyAttribute(mimic, ItemStack.EMPTY, Attributes.MAX_HEALTH, multiplier, AttributeModifier.Operation.ADD_VALUE);
+        EntityUtils.applyAttribute(mimic, Attributes.ATTACK_DAMAGE, multiplier, AttributeModifier.Operation.ADD_VALUE, ResourceLocation.fromNamespaceAndPath(ReliquifiedArtifacts.MODID, "mimi_dust_attack_damage"));
+        EntityUtils.applyAttribute(mimic, Attributes.MAX_HEALTH, multiplier, AttributeModifier.Operation.ADD_VALUE, ResourceLocation.fromNamespaceAndPath(ReliquifiedArtifacts.MODID, "mimi_dust_max_health"));
 
         mimic.setHealth(mimic.getMaxHealth());
 

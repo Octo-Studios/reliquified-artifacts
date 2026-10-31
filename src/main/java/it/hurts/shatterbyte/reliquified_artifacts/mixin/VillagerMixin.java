@@ -1,8 +1,7 @@
 package it.hurts.shatterbyte.reliquified_artifacts.mixin;
 
 import artifacts.registry.ModItems;
-import it.hurts.shatterbyte.reliquified_artifacts.items.hat.VillagerHatItem;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.player.Player;
@@ -20,15 +19,7 @@ public abstract class VillagerMixin {
         if (player == null || villager.level().isClientSide())
             return;
 
-        var stack = EntityUtils.findEquippedCurio(player, ModItems.VILLAGER_HAT.value());
-
-        if (!(stack.getItem() instanceof VillagerHatItem relic))
-            return;
-
-        if (!relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("trade_surge").canPlayerUse(player))
-            return;
-
-        var discount = Math.max(0D, Math.min(1D, relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("trade_surge").getStatData("discount").getValue()));
+        var discount = Math.min(1D, RelicStackingUtils.stacks(player, ModItems.VILLAGER_HAT.value(), "trade_surge").sum(entry -> Math.max(0D, Math.min(1D, entry.stat("discount")))));
 
         if (discount <= 0D)
             return;

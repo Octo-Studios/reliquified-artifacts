@@ -5,6 +5,8 @@ import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -15,7 +17,6 @@ import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -116,14 +117,7 @@ public class AnglersHatItem extends RAWearableRelicItem {
             if (!item.is(ItemTags.FISHES) || item.getUseAnimation() != UseAnim.EAT)
                 return;
 
-            var stack = EntityUtils.findEquippedCurio(player, ModItems.ANGLERS_HAT.value());
-
-            if (!(stack.getItem() instanceof AnglersHatItem relic))
-                return;
-
-            var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("catch");
-
-            if (!ability.canPlayerUse(player) || !ability.getRankModifierData("quick_bite").isEnabled())
+            if (RelicStackingUtils.stacks(player, ModItems.ANGLERS_HAT.value(), "catch").withRank("quick_bite").isEmpty())
                 return;
 
             var duration = event.getDuration();
@@ -142,36 +136,27 @@ public class AnglersHatItem extends RAWearableRelicItem {
             if (!item.is(ItemTags.FISHES) || item.getUseAnimation() != UseAnim.EAT)
                 return;
 
-            var stack = EntityUtils.findEquippedCurio(player, ModItems.ANGLERS_HAT.value());
+            for (var entry : RelicStackingUtils.stacks(player, ModItems.ANGLERS_HAT.value(), "catch")) {
+                entry.addMetric("fish_eaten", 1D);
+                entry.addExperience("fish_eaten", 1D);
 
-            if (!(stack.getItem() instanceof AnglersHatItem relic))
-                return;
+                if (!entry.rank("healing"))
+                    continue;
 
-            var relicData = relic.getRelicData(player, stack);
-            var ability = relicData.getAbilitiesData().getAbilityData("catch");
+                var heal = (float) Math.max(0D, entry.stat("heal"));
 
-            if (!ability.canPlayerUse(player))
-                return;
+                if (heal <= 0F)
+                    continue;
 
-            ability.getStatisticData().getMetricData("fish_eaten").addValue(1D);
-            relicData.getLevelingData().addExperience("catch", "fish_eaten", 1D);
+                var beforeHealth = player.getHealth();
 
-            if (!ability.getRankModifierData("healing").isEnabled())
-                return;
+                player.heal(heal);
 
-            var heal = (float) Math.max(0D, ability.getStatData("heal").getValue());
+                var restoredHealth = Math.max(0F, player.getHealth() - beforeHealth);
 
-            if (heal <= 0F)
-                return;
-
-            var beforeHealth = player.getHealth();
-
-            player.heal(heal);
-
-            var restoredHealth = Math.max(0F, player.getHealth() - beforeHealth);
-
-            if (restoredHealth > 0F)
-                ability.getStatisticData().getMetricData("healing_restored").addValue(restoredHealth);
+                if (restoredHealth > 0F)
+                    entry.addMetric("healing_restored", restoredHealth);
+            }
         }
 
         @SubscribeEvent
@@ -179,18 +164,17 @@ public class AnglersHatItem extends RAWearableRelicItem {
             var player = event.getEntity();
             var level = player.getCommandSenderWorld();
 
-            var stack = EntityUtils.findEquippedCurio(player, ModItems.ANGLERS_HAT.value());
-
-            if (level.isClientSide() || !(stack.getItem() instanceof AnglersHatItem relic))
+            if (level.isClientSide())
                 return;
 
-            var relicData = relic.getRelicData(player, stack);
-            var ability = relicData.getAbilitiesData().getAbilityData("catch");
+            for (var entry : RelicStackingUtils.stacks(player, ModItems.ANGLERS_HAT.value(), "catch"))
+                handleFished(event, player, (ServerLevel) level, entry);
+        }
 
-            if (!ability.canPlayerUse(player))
-                return;
-
-            var serverLevel = (ServerLevel) level;
+        private static void handleFished(ItemFishedEvent event, Player player, ServerLevel serverLevel, RelicStacks.Entry entry) {
+            var stack = entry.stack();
+            var ability = entry.ability();
+            var relicData = entry.relicData();
             var random = serverLevel.getRandom();
             var catches = 0;
             var treasures = 0;

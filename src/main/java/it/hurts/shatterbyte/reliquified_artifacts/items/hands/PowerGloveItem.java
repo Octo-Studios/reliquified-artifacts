@@ -6,6 +6,7 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -132,8 +133,7 @@ public class PowerGloveItem extends RAWearableRelicItem {
             var damageBonus = 0D;
             var armorIgnore = 0D;
             var hasPowerStrike = false;
-            PowerGloveItem bestRelic = null;
-            ItemStack bestStack = ItemStack.EMPTY;
+            var strikeEntries = new java.util.ArrayList<RelicStacks.Entry>();
 
             for (var stack : EntityUtils.findEquippedCurios(player, ModItems.POWER_GLOVE.value())) {
                 if (!(stack.getItem() instanceof PowerGloveItem relic))
@@ -176,18 +176,14 @@ public class PowerGloveItem extends RAWearableRelicItem {
 
                 var localDamageBonus = Math.max(0D, ability.getStatData("power_damage_bonus").getValue());
 
-                if (bestRelic == null || localDamageBonus > damageBonus) {
-                    bestRelic = relic;
-                    bestStack = stack;
-                    damageBonus = localDamageBonus;
-                }
+                damageBonus += localDamageBonus;
+                strikeEntries.add(new RelicStacks.Entry(player, stack, relic, ability));
 
-                if (ability.getRankModifierData("armor_pierce").isEnabled()) {
-                    var value = Math.max(0D, Math.min(1D, ability.getStatData("armor_ignore").getValue()));
-
-                    armorIgnore = Math.max(armorIgnore, value);
-                }
+                if (ability.getRankModifierData("armor_pierce").isEnabled())
+                    armorIgnore += Math.max(0D, Math.min(1D, ability.getStatData("armor_ignore").getValue()));
             }
+
+            armorIgnore = Math.min(1D, armorIgnore);
 
             if (!hasPowerStrike)
                 return;
@@ -200,17 +196,14 @@ public class PowerGloveItem extends RAWearableRelicItem {
                 event.setAmount((float) boostedDamage);
             }
 
-            if (bestRelic != null) {
-                var relicData = bestRelic.getRelicData(player, bestStack);
-                var ability = relicData.getAbilitiesData().getAbilityData("power");
+            for (var entry : strikeEntries) {
+                var local = Math.max(0D, entry.stat("power_damage_bonus"));
 
-                relicData.getLevelingData().addExperience("power", "power_strike", 1D);
-                ability.getStatisticData().getMetricData("power_strikes").addValue(1D);
+                entry.addExperience("power_strike", 1D);
+                entry.addMetric("power_strikes", 1D);
 
-                var additionalDamage = Math.max(0F, (float) boostedDamage - baseDamage);
-
-                if (additionalDamage > 0F)
-                    ability.getStatisticData().getMetricData("bonus_damage").addValue(additionalDamage);
+                if (local > 0D)
+                    entry.addMetric("bonus_damage", baseDamage * local);
             }
 
             if (armorIgnore > 0D) {

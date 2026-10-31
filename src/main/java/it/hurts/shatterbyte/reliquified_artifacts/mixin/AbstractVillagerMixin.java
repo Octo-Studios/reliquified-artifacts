@@ -2,7 +2,7 @@ package it.hurts.shatterbyte.reliquified_artifacts.mixin;
 
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.items.hat.VillagerHatItem;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.trading.MerchantOffer;
@@ -25,28 +25,17 @@ public abstract class AbstractVillagerMixin {
             return;
         }
 
-        var stack = EntityUtils.findEquippedCurio(player, ModItems.VILLAGER_HAT.value());
+        for (var entry : RelicStackingUtils.stacks(player, ModItems.VILLAGER_HAT.value(), "trade_surge").withRank("preserve")) {
+            var chance = Math.max(0D, Math.min(1D, entry.stat("preserve_chance")));
 
-        if (!(stack.getItem() instanceof VillagerHatItem relic)) {
-            offer.increaseUses();
-            return;
+            if (chance > 0D && player.getRandom().nextDouble() < chance) {
+                VillagerHatItem.onTradePreserved(player, entry.stack());
+
+                return;
+            }
         }
 
-        var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("trade_surge");
-
-        if (!ability.canPlayerUse(player) || !ability.getRankModifierData("preserve").isEnabled()) {
-            offer.increaseUses();
-            return;
-        }
-
-        var chance = Math.max(0D, Math.min(1D, ability.getStatData("preserve_chance").getValue()));
-
-        if (chance <= 0D || player.getRandom().nextDouble() >= chance) {
-            offer.increaseUses();
-            return;
-        }
-
-        VillagerHatItem.onTradePreserved(player, stack);
+        offer.increaseUses();
     }
 }
 

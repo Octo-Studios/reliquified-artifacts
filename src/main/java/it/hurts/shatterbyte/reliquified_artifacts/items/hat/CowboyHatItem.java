@@ -6,6 +6,7 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -100,46 +101,46 @@ public class CowboyHatItem extends RAWearableRelicItem {
         var ability = relicData.getAbilitiesData().getAbilityData("riding");
 
         if (!ability.canPlayerUse(player)) {
-            clearMountBuff(player, stack);
-            removeRiderReachBuff(player, stack);
-            removeRiderAbsorptionBonus(player, stack);
+            clearMountBuff(slotContext, stack);
+            removeRiderReachBuff(slotContext, stack);
+            removeRiderAbsorptionBonus(slotContext, stack);
             clearDistanceTracking(player);
             return;
         }
 
         if (!(player.getVehicle() instanceof LivingEntity mounted)) {
-            clearMountBuff(player, stack);
-            removeRiderReachBuff(player, stack);
-            removeRiderAbsorptionBonus(player, stack);
+            clearMountBuff(slotContext, stack);
+            removeRiderReachBuff(slotContext, stack);
+            removeRiderAbsorptionBonus(slotContext, stack);
             clearDistanceTracking(player);
             return;
         }
 
-        var mountedChanged = syncMountedEntity(player, stack, mounted);
+        var mountedChanged = syncMountedEntity(slotContext, stack, mounted);
 
-        trackMountedDistance(player, stack, mounted, mountedChanged);
+        trackMountedDistance(slotContext, stack, mounted, mountedChanged);
 
         var amount = Math.max(0F, (float) ability.getStatData("amount").getValue());
 
         if (amount > 0F) {
-            applyMountedBuff(stack, mounted, amount);
+            applyMountedBuff(slotContext, stack, mounted, amount);
         } else {
-            removeMountedBuff(stack, mounted);
+            removeMountedBuff(slotContext, stack, mounted);
         }
 
         if (!ability.getRankModifierData("reach").isEnabled()) {
-            removeRiderReachBuff(player, stack);
+            removeRiderReachBuff(slotContext, stack);
         } else {
             var reach = Math.max(0F, (float) ability.getStatData("reach").getValue());
 
             if (reach > 0F)
-                applyRiderReachBuff(player, stack, reach);
+                applyRiderReachBuff(slotContext, stack, reach);
             else
-                removeRiderReachBuff(player, stack);
+                removeRiderReachBuff(slotContext, stack);
         }
 
         if (!ability.getRankModifierData("mounted_absorption").isEnabled()) {
-            removeRiderAbsorptionBonus(player, stack);
+            removeRiderAbsorptionBonus(slotContext, stack);
             return;
         }
 
@@ -148,14 +149,14 @@ public class CowboyHatItem extends RAWearableRelicItem {
         if (absorption > 0D) {
             var previousRemaining = getRiderAbsorptionRemaining(stack);
 
-            applyRiderAbsorptionBonus(player, stack, absorption, mountedChanged);
+            applyRiderAbsorptionBonus(slotContext, stack, absorption, mountedChanged);
 
             var consumed = Math.max(0D, previousRemaining - getRiderAbsorptionRemaining(stack));
 
             if (consumed > 0D)
                 ability.getStatisticData().getMetricData("absorbed_damage").addValue(consumed);
         } else {
-            removeRiderAbsorptionBonus(player, stack);
+            removeRiderAbsorptionBonus(slotContext, stack);
         }
     }
 
@@ -164,13 +165,15 @@ public class CowboyHatItem extends RAWearableRelicItem {
         if (!(slotContext.entity() instanceof Player player) || player.level().isClientSide() || stack.getItem() == newStack.getItem())
             return;
 
-        clearMountBuff(player, stack);
-        removeRiderReachBuff(player, stack);
-        removeRiderAbsorptionBonus(player, stack);
+        clearMountBuff(slotContext, stack);
+        removeRiderReachBuff(slotContext, stack);
+        removeRiderAbsorptionBonus(slotContext, stack);
         clearDistanceTracking(player);
     }
 
-    private void trackMountedDistance(Player player, ItemStack stack, LivingEntity mounted, boolean mountedChanged) {
+    private void trackMountedDistance(SlotContext slotContext, ItemStack stack, LivingEntity mounted, boolean mountedChanged) {
+        var player = (Player) slotContext.entity();
+
         var playerId = player.getUUID();
         var currentPos = mounted.position();
 
@@ -211,59 +214,65 @@ public class CowboyHatItem extends RAWearableRelicItem {
         LAST_MOUNT_POSITIONS.remove(player.getUUID());
     }
 
-    private boolean syncMountedEntity(Player player, ItemStack stack, LivingEntity mounted) {
+    private boolean syncMountedEntity(SlotContext slotContext, ItemStack stack, LivingEntity mounted) {
+        var player = (Player) slotContext.entity();
+
         var lastMountId = getLastMountId(stack);
 
         if (lastMountId == mounted.getId())
             return false;
 
-        removeMountBuffById(player, stack, lastMountId);
+        removeMountBuffById(slotContext, stack, lastMountId);
         setLastMountId(stack, mounted.getId());
         return true;
     }
 
-    private void clearMountBuff(Player player, ItemStack stack) {
-        removeMountBuffById(player, stack, getLastMountId(stack));
+    private void clearMountBuff(SlotContext slotContext, ItemStack stack) {
+        var player = (Player) slotContext.entity();
+
+        removeMountBuffById(slotContext, stack, getLastMountId(stack));
         setLastMountId(stack, NO_MOUNT);
     }
 
-    private void removeMountBuffById(Player player, ItemStack stack, int entityId) {
+    private void removeMountBuffById(SlotContext slotContext, ItemStack stack, int entityId) {
+        var player = (Player) slotContext.entity();
+
         if (entityId == NO_MOUNT)
             return;
 
         if (player.level().getEntity(entityId) instanceof LivingEntity mounted)
-            removeMountedBuff(stack, mounted);
+            removeMountedBuff(slotContext, stack, mounted);
     }
 
-    private void applyMountedBuff(ItemStack stack, LivingEntity mounted, float amount) {
-        resetMountedMaxHealthKeepingRatio(mounted, stack, amount);
-        resetLivingAttribute(mounted, stack, Attributes.MOVEMENT_SPEED, amount);
-        resetLivingAttribute(mounted, stack, Attributes.JUMP_STRENGTH, amount);
-        resetLivingAttribute(mounted, stack, Attributes.ATTACK_DAMAGE, amount);
-        resetLivingAttribute(mounted, stack, Attributes.ATTACK_KNOCKBACK, amount);
-        resetLivingAttribute(mounted, stack, Attributes.FLYING_SPEED, amount);
-        resetLivingAttribute(mounted, stack, Attributes.ARMOR, amount);
-        resetLivingAttribute(mounted, stack, Attributes.ARMOR_TOUGHNESS, amount);
-        resetLivingAttribute(mounted, stack, Attributes.KNOCKBACK_RESISTANCE, amount);
+    private void applyMountedBuff(SlotContext slotContext, ItemStack stack, LivingEntity mounted, float amount) {
+        resetMountedMaxHealthKeepingRatio(slotContext, mounted, stack, amount);
+        resetLivingAttribute(slotContext, mounted, stack, Attributes.MOVEMENT_SPEED, amount);
+        resetLivingAttribute(slotContext, mounted, stack, Attributes.JUMP_STRENGTH, amount);
+        resetLivingAttribute(slotContext, mounted, stack, Attributes.ATTACK_DAMAGE, amount);
+        resetLivingAttribute(slotContext, mounted, stack, Attributes.ATTACK_KNOCKBACK, amount);
+        resetLivingAttribute(slotContext, mounted, stack, Attributes.FLYING_SPEED, amount);
+        resetLivingAttribute(slotContext, mounted, stack, Attributes.ARMOR, amount);
+        resetLivingAttribute(slotContext, mounted, stack, Attributes.ARMOR_TOUGHNESS, amount);
+        resetLivingAttribute(slotContext, mounted, stack, Attributes.KNOCKBACK_RESISTANCE, amount);
     }
 
-    private void removeMountedBuff(ItemStack stack, LivingEntity mounted) {
-        removeMountedMaxHealthKeepingRatio(mounted, stack);
-        removeLivingAttribute(mounted, stack, Attributes.MOVEMENT_SPEED);
-        removeLivingAttribute(mounted, stack, Attributes.JUMP_STRENGTH);
-        removeLivingAttribute(mounted, stack, Attributes.ATTACK_DAMAGE);
-        removeLivingAttribute(mounted, stack, Attributes.ATTACK_KNOCKBACK);
-        removeLivingAttribute(mounted, stack, Attributes.FLYING_SPEED);
-        removeLivingAttribute(mounted, stack, Attributes.ARMOR);
-        removeLivingAttribute(mounted, stack, Attributes.ARMOR_TOUGHNESS);
-        removeLivingAttribute(mounted, stack, Attributes.KNOCKBACK_RESISTANCE);
+    private void removeMountedBuff(SlotContext slotContext, ItemStack stack, LivingEntity mounted) {
+        removeMountedMaxHealthKeepingRatio(slotContext, mounted, stack);
+        removeLivingAttribute(slotContext, mounted, stack, Attributes.MOVEMENT_SPEED);
+        removeLivingAttribute(slotContext, mounted, stack, Attributes.JUMP_STRENGTH);
+        removeLivingAttribute(slotContext, mounted, stack, Attributes.ATTACK_DAMAGE);
+        removeLivingAttribute(slotContext, mounted, stack, Attributes.ATTACK_KNOCKBACK);
+        removeLivingAttribute(slotContext, mounted, stack, Attributes.FLYING_SPEED);
+        removeLivingAttribute(slotContext, mounted, stack, Attributes.ARMOR);
+        removeLivingAttribute(slotContext, mounted, stack, Attributes.ARMOR_TOUGHNESS);
+        removeLivingAttribute(slotContext, mounted, stack, Attributes.KNOCKBACK_RESISTANCE);
     }
 
-    private void resetMountedMaxHealthKeepingRatio(LivingEntity mounted, ItemStack stack, float amount) {
+    private void resetMountedMaxHealthKeepingRatio(SlotContext slotContext, LivingEntity mounted, ItemStack stack, float amount) {
         var oldMaxHealth = Math.max(1.0E-4F, mounted.getMaxHealth());
         var healthRatio = Math.max(0D, Math.min(1D, mounted.getHealth() / oldMaxHealth));
 
-        resetLivingAttribute(mounted, stack, Attributes.MAX_HEALTH, amount);
+        resetLivingAttribute(slotContext, mounted, stack, Attributes.MAX_HEALTH, amount);
 
         var newMaxHealth = mounted.getMaxHealth();
 
@@ -273,11 +282,11 @@ public class CowboyHatItem extends RAWearableRelicItem {
         mounted.setHealth((float) Math.max(0F, Math.min(newMaxHealth, newMaxHealth * healthRatio)));
     }
 
-    private void removeMountedMaxHealthKeepingRatio(LivingEntity mounted, ItemStack stack) {
+    private void removeMountedMaxHealthKeepingRatio(SlotContext slotContext, LivingEntity mounted, ItemStack stack) {
         var oldMaxHealth = Math.max(1.0E-4F, mounted.getMaxHealth());
         var healthRatio = Math.max(0D, Math.min(1D, mounted.getHealth() / oldMaxHealth));
 
-        removeLivingAttribute(mounted, stack, Attributes.MAX_HEALTH);
+        removeLivingAttribute(slotContext, mounted, stack, Attributes.MAX_HEALTH);
 
         var newMaxHealth = mounted.getMaxHealth();
 
@@ -287,18 +296,24 @@ public class CowboyHatItem extends RAWearableRelicItem {
         mounted.setHealth((float) Math.max(0F, Math.min(newMaxHealth, newMaxHealth * healthRatio)));
     }
 
-    private void applyRiderReachBuff(Player player, ItemStack stack, float amount) {
-        resetLivingAttribute(player, stack, Attributes.ENTITY_INTERACTION_RANGE, amount);
-        resetLivingAttribute(player, stack, Attributes.BLOCK_INTERACTION_RANGE, amount);
+    private void applyRiderReachBuff(SlotContext slotContext, ItemStack stack, float amount) {
+        var player = (Player) slotContext.entity();
+
+        resetLivingAttribute(slotContext, player, stack, Attributes.ENTITY_INTERACTION_RANGE, amount);
+        resetLivingAttribute(slotContext, player, stack, Attributes.BLOCK_INTERACTION_RANGE, amount);
     }
 
-    private void removeRiderReachBuff(Player player, ItemStack stack) {
-        removeLivingAttribute(player, stack, Attributes.ENTITY_INTERACTION_RANGE);
-        removeLivingAttribute(player, stack, Attributes.BLOCK_INTERACTION_RANGE);
+    private void removeRiderReachBuff(SlotContext slotContext, ItemStack stack) {
+        var player = (Player) slotContext.entity();
+
+        removeLivingAttribute(slotContext, player, stack, Attributes.ENTITY_INTERACTION_RANGE);
+        removeLivingAttribute(slotContext, player, stack, Attributes.BLOCK_INTERACTION_RANGE);
     }
 
-    private void applyRiderAbsorptionBonus(Player player, ItemStack stack, double bonus, boolean grantOnMount) {
-        setRiderMaxAbsorption(player, stack, bonus);
+    private void applyRiderAbsorptionBonus(SlotContext slotContext, ItemStack stack, double bonus, boolean grantOnMount) {
+        var player = (Player) slotContext.entity();
+
+        setRiderMaxAbsorption(slotContext, stack, bonus);
 
         if (grantOnMount) {
             player.setAbsorptionAmount((float) (Math.max(0D, player.getAbsorptionAmount()) + bonus));
@@ -311,11 +326,13 @@ public class CowboyHatItem extends RAWearableRelicItem {
         setRiderAbsorptionRemaining(stack, Math.min(remaining, current));
     }
 
-    private void removeRiderAbsorptionBonus(Player player, ItemStack stack) {
+    private void removeRiderAbsorptionBonus(SlotContext slotContext, ItemStack stack) {
+        var player = (Player) slotContext.entity();
+
         var remaining = getRiderAbsorptionRemaining(stack);
         var current = Math.max(0D, player.getAbsorptionAmount());
 
-        removeRiderMaxAbsorption(player, stack);
+        removeRiderMaxAbsorption(slotContext, stack);
 
         if (remaining > 0D)
             player.setAbsorptionAmount((float) Math.max(0D, current - remaining));
@@ -323,24 +340,28 @@ public class CowboyHatItem extends RAWearableRelicItem {
         setRiderAbsorptionRemaining(stack, 0D);
     }
 
-    private void setRiderMaxAbsorption(Player player, ItemStack stack, double value) {
+    private void setRiderMaxAbsorption(SlotContext slotContext, ItemStack stack, double value) {
+        var player = (Player) slotContext.entity();
+
         if (player.getAttribute(Attributes.MAX_ABSORPTION) != null)
-            EntityUtils.resetAttribute(player, stack, Attributes.MAX_ABSORPTION, (float) Math.max(0D, value), AttributeModifier.Operation.ADD_VALUE);
+            EntityUtils.resetAttribute(slotContext, stack, Attributes.MAX_ABSORPTION, (float) Math.max(0D, value), AttributeModifier.Operation.ADD_VALUE);
     }
 
-    private void removeRiderMaxAbsorption(Player player, ItemStack stack) {
+    private void removeRiderMaxAbsorption(SlotContext slotContext, ItemStack stack) {
+        var player = (Player) slotContext.entity();
+
         if (player.getAttribute(Attributes.MAX_ABSORPTION) != null)
-            EntityUtils.removeAttribute(player, stack, Attributes.MAX_ABSORPTION, AttributeModifier.Operation.ADD_VALUE);
+            EntityUtils.removeAttribute(slotContext, stack, Attributes.MAX_ABSORPTION, AttributeModifier.Operation.ADD_VALUE);
     }
 
-    private void resetLivingAttribute(LivingEntity entity, ItemStack stack, Holder<Attribute> attribute, float amount) {
+    private void resetLivingAttribute(SlotContext slotContext, LivingEntity entity, ItemStack stack, Holder<Attribute> attribute, float amount) {
         if (entity.getAttribute(attribute) != null)
-            EntityUtils.resetAttribute(entity, stack, attribute, amount, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            EntityUtils.resetAttribute(entity, attribute, amount, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, EntityUtils.getAttributeId(slotContext, stack, attribute.value()));
     }
 
-    private void removeLivingAttribute(LivingEntity entity, ItemStack stack, Holder<Attribute> attribute) {
+    private void removeLivingAttribute(SlotContext slotContext, LivingEntity entity, ItemStack stack, Holder<Attribute> attribute) {
         if (entity.getAttribute(attribute) != null)
-            EntityUtils.removeAttribute(entity, stack, attribute, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            EntityUtils.removeAttribute(entity, attribute, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, EntityUtils.getAttributeId(slotContext, stack, attribute.value()));
     }
 
     private int getLastMountId(ItemStack stack) {
@@ -383,22 +404,19 @@ public class CowboyHatItem extends RAWearableRelicItem {
             if (player.level().isClientSide() || !(target instanceof AbstractHorse horse) || horse.isTamed())
                 return;
 
-            var stack = EntityUtils.findEquippedCurio(player, ModItems.COWBOY_HAT.value());
+            var entries = RelicStackingUtils.stacks(player, ModItems.COWBOY_HAT.value(), "riding").withRank("taming");
 
-            if (!(stack.getItem() instanceof CowboyHatItem relic))
-                return;
-
-            var relicData = relic.getRelicData(player, stack);
-            var ability = relicData.getAbilitiesData().getAbilityData("riding");
-
-            if (!ability.canPlayerUse(player) || !ability.getRankModifierData("taming").isEnabled())
+            if (entries.isEmpty())
                 return;
 
             horse.tameWithName(player);
 
-            if (horse.isTamed()) {
-                ability.getStatisticData().getMetricData("tamed_mounts").addValue(1D);
-                relicData.getLevelingData().addExperience("riding", "tamed_mount", 1D);
+            if (!horse.isTamed())
+                return;
+
+            for (var entry : entries) {
+                entry.addMetric("tamed_mounts", 1D);
+                entry.addExperience("tamed_mount", 1D);
             }
         }
     }

@@ -6,6 +6,8 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.handlers.KnockbackHelper;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -107,16 +109,16 @@ public class PocketPistonItem extends RAWearableRelicItem {
         var ability = this.getRelicData(player, stack).getAbilitiesData().getAbilityData("piston");
 
         if (!ability.canPlayerUse(player)) {
-            removeRangeBonuses(player, stack);
+            removeRangeBonuses(slotContext, stack);
             return;
         }
 
         var rangeBonus = Math.max(0D, ability.getStatData("range_bonus").getValue());
 
         if (rangeBonus <= 0D)
-            removeRangeBonuses(player, stack);
+            removeRangeBonuses(slotContext, stack);
         else
-            applyRangeBonuses(player, stack, rangeBonus);
+            applyRangeBonuses(slotContext, stack, rangeBonus);
     }
 
     @Override
@@ -126,23 +128,27 @@ public class PocketPistonItem extends RAWearableRelicItem {
         if (!(slotContext.entity() instanceof Player player) || stack.getItem() == newStack.getItem())
             return;
 
-        removeRangeBonuses(player, stack);
+        removeRangeBonuses(slotContext, stack);
     }
 
-    private void applyRangeBonuses(Player player, ItemStack stack, double amount) {
+    private void applyRangeBonuses(SlotContext slotContext, ItemStack stack, double amount) {
+        var player = slotContext.entity();
+
         if (player.getAttribute(Attributes.ENTITY_INTERACTION_RANGE) != null)
-            EntityUtils.resetAttribute(player, stack, Attributes.ENTITY_INTERACTION_RANGE, (float) amount, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            EntityUtils.resetAttribute(slotContext, stack, Attributes.ENTITY_INTERACTION_RANGE, (float) amount, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
 
         if (player.getAttribute(Attributes.BLOCK_INTERACTION_RANGE) != null)
-            EntityUtils.resetAttribute(player, stack, Attributes.BLOCK_INTERACTION_RANGE, (float) amount, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            EntityUtils.resetAttribute(slotContext, stack, Attributes.BLOCK_INTERACTION_RANGE, (float) amount, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
     }
 
-    private void removeRangeBonuses(Player player, ItemStack stack) {
+    private void removeRangeBonuses(SlotContext slotContext, ItemStack stack) {
+        var player = slotContext.entity();
+
         if (player.getAttribute(Attributes.ENTITY_INTERACTION_RANGE) != null)
-            EntityUtils.removeAttribute(player, stack, Attributes.ENTITY_INTERACTION_RANGE, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            EntityUtils.removeAttribute(slotContext, stack, Attributes.ENTITY_INTERACTION_RANGE, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
 
         if (player.getAttribute(Attributes.BLOCK_INTERACTION_RANGE) != null)
-            EntityUtils.removeAttribute(player, stack, Attributes.BLOCK_INTERACTION_RANGE, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            EntityUtils.removeAttribute(slotContext, stack, Attributes.BLOCK_INTERACTION_RANGE, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
     }
 
     private static double distanceToBlock(Player player, BlockPos pos) {
@@ -165,37 +171,21 @@ public class PocketPistonItem extends RAWearableRelicItem {
         return distance > getStandardRange(currentRange, rangeBonus) + 1.0E-3D;
     }
 
-    private record RangeContext(PocketPistonItem relic, ItemStack stack, double rangeBonus) {
+    private record RangeContext(RelicStacks stacks, double rangeBonus) {
     }
 
     private static RangeContext findBestRangeContext(Player player) {
-        PocketPistonItem bestRelic = null;
-        ItemStack bestStack = ItemStack.EMPTY;
-        var bestRangeBonus = 0D;
+        var stacks = RelicStackingUtils.stacks(player, ModItems.POCKET_PISTON.value(), "piston").filter(entry -> entry.stat("range_bonus") > 0D);
 
-        for (var stack : EntityUtils.findEquippedCurios(player, ModItems.POCKET_PISTON.value())) {
-            if (!(stack.getItem() instanceof PocketPistonItem relic))
-                continue;
-
-            var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("piston");
-
-            if (!ability.canPlayerUse(player))
-                continue;
-
-            var rangeBonus = Math.max(0D, ability.getStatData("range_bonus").getValue());
-
-            if (rangeBonus <= bestRangeBonus)
-                continue;
-
-            bestRangeBonus = rangeBonus;
-            bestRelic = relic;
-            bestStack = stack;
-        }
-
-        if (bestRelic == null || bestRangeBonus <= 0D)
+        if (stacks.isEmpty())
             return null;
 
-        return new RangeContext(bestRelic, bestStack, bestRangeBonus);
+        var multiplier = 1D;
+
+        for (var entry : stacks)
+            multiplier *= 1D + Math.max(0D, entry.stat("range_bonus"));
+
+        return new RangeContext(stacks, multiplier - 1D);
     }
 
     @EventBusSubscriber(modid = ReliquifiedArtifacts.MODID)
@@ -210,56 +200,33 @@ public class PocketPistonItem extends RAWearableRelicItem {
             var emptyHandKnockback = 0D;
             var stunTicks = 0;
             var canApplyLongReachStun = false;
-            PocketPistonItem distancePowerRelic = null;
-            ItemStack distancePowerStack = ItemStack.EMPTY;
-            PocketPistonItem stunRelic = null;
-            ItemStack stunStack = ItemStack.EMPTY;
+            var entries = RelicStackingUtils.stacks(player, ModItems.POCKET_PISTON.value(), "piston");
+            var stunEntries = entries.withRank("long_reach_stun");
 
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.POCKET_PISTON.value())) {
-                if (!(stack.getItem() instanceof PocketPistonItem relic))
-                    continue;
+            canApplyLongReachStun = !stunEntries.isEmpty();
 
-                var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("piston");
-
-                if (!ability.canPlayerUse(player))
-                    continue;
-
-                if (ability.getRankModifierData("repulse").isEnabled() && player.getMainHandItem().isEmpty())
-                    emptyHandKnockback = Math.max(emptyHandKnockback, Math.max(0D, ability.getStatData("empty_hand_knockback").getValue()));
-
-                if (ability.getRankModifierData("distance_power").isEnabled()) {
-                    var localBonus = Math.max(0D, Math.min(1D, ability.getStatData("distance_bonus_per_block").getValue()));
-
-                    if (localBonus > distanceBonusPerBlock) {
-                        distanceBonusPerBlock = localBonus;
-                        distancePowerRelic = relic;
-                        distancePowerStack = stack;
-                    }
-                }
-
-                if (ability.getRankModifierData("long_reach_stun").isEnabled()) {
-                    var ticks = Math.max(0, (int) Math.round(Math.max(0D, ability.getStatData("stun_duration").getValue()) * 20D));
-
-                    if (ticks > stunTicks) {
-                        stunTicks = ticks;
-                        stunRelic = relic;
-                        stunStack = stack;
-                    }
-
-                    canApplyLongReachStun = true;
-                }
+            for (var entry : entries.withRank("repulse")) {
+                if (player.getMainHandItem().isEmpty())
+                    emptyHandKnockback += Math.max(0D, entry.stat("empty_hand_knockback"));
             }
+
+            for (var entry : stunEntries)
+                stunTicks += Math.max(0, (int) Math.round(Math.max(0D, entry.stat("stun_duration")) * 20D));
+
+            var distanceEntries = entries.withRank("distance_power");
+
+            distanceBonusPerBlock = distanceEntries.sum(entry -> Math.max(0D, Math.min(1D, entry.stat("distance_bonus_per_block"))));
 
             if (distanceBonusPerBlock > 0D) {
                 var baseDamage = event.getAmount();
-                var boostedDamage = (float) (baseDamage * (1D + distanceBonusPerBlock * distance));
-                var extraDamage = Math.max(0F, boostedDamage - baseDamage);
 
-                event.setAmount(boostedDamage);
+                event.setAmount((float) (baseDamage * (1D + distanceBonusPerBlock * distance)));
 
-                if (distancePowerRelic != null && extraDamage > 0F) {
-                    var ability = distancePowerRelic.getRelicData(player, distancePowerStack).getAbilitiesData().getAbilityData("piston");
-                    ability.getStatisticData().getMetricData("distance_power_bonus_damage").addValue(extraDamage);
+                for (var entry : distanceEntries) {
+                    var local = Math.max(0D, Math.min(1D, entry.stat("distance_bonus_per_block")));
+
+                    if (local > 0D)
+                        entry.addMetric("distance_power_bonus_damage", baseDamage * local * distance);
                 }
             }
 
@@ -271,12 +238,11 @@ public class PocketPistonItem extends RAWearableRelicItem {
 
             var maxRange = player.getAttributeValue(Attributes.ENTITY_INTERACTION_RANGE);
 
-            if (maxRange > 0D && distance >= maxRange * 0.9D && target.addEffect(new MobEffectInstance(RelicsMobEffects.STUN, stunTicks, 0, false, true)) && stunRelic != null) {
-                var relicData = stunRelic.getRelicData(player, stunStack);
-                var ability = relicData.getAbilitiesData().getAbilityData("piston");
-
-                relicData.getLevelingData().addExperience("piston", "long_reach_stun_hit", 1D);
-                ability.getStatisticData().getMetricData("stunned_targets").addValue(1D);
+            if (maxRange > 0D && distance >= maxRange * 0.9D && target.addEffect(new MobEffectInstance(RelicsMobEffects.STUN, stunTicks, 0, false, true))) {
+                for (var entry : stunEntries) {
+                    entry.addExperience("long_reach_stun_hit", 1D);
+                    entry.addMetric("stunned_targets", 1D);
+                }
             }
         }
 
@@ -296,11 +262,10 @@ public class PocketPistonItem extends RAWearableRelicItem {
             if (!isBeyondPistonBonusRange(distance, currentRange, context.rangeBonus()))
                 return;
 
-            var relicData = context.relic().getRelicData(player, context.stack());
-            var ability = relicData.getAbilitiesData().getAbilityData("piston");
-
-            relicData.getLevelingData().addExperience("piston", "extended_hit", 1D);
-            ability.getStatisticData().getMetricData("extended_damage_dealt").addValue(event.getNewDamage());
+            for (var entry : context.stacks()) {
+                entry.addExperience("extended_hit", 1D);
+                entry.addMetric("extended_damage_dealt", event.getNewDamage());
+            }
         }
 
         @SubscribeEvent
@@ -316,19 +281,8 @@ public class PocketPistonItem extends RAWearableRelicItem {
                 return;
 
             var distance = distanceToBlock(player, pos);
-            var bonusPerBlock = 0D;
-
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.POCKET_PISTON.value())) {
-                if (!(stack.getItem() instanceof PocketPistonItem relic))
-                    continue;
-
-                var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("piston");
-
-                if (!ability.canPlayerUse(player) || !ability.getRankModifierData("distance_power").isEnabled())
-                    continue;
-
-                bonusPerBlock = Math.max(bonusPerBlock, Math.max(0D, Math.min(1D, ability.getStatData("distance_bonus_per_block").getValue())));
-            }
+            var bonusPerBlock = RelicStackingUtils.stacks(player, ModItems.POCKET_PISTON.value(), "piston").withRank("distance_power")
+                    .sum(entry -> Math.max(0D, Math.min(1D, entry.stat("distance_bonus_per_block"))));
 
             if (bonusPerBlock > 0D)
                 event.setNewSpeed((float) Math.max(0D, event.getNewSpeed() * (1D + bonusPerBlock * distance)));
@@ -352,11 +306,10 @@ public class PocketPistonItem extends RAWearableRelicItem {
             if (!isBeyondPistonBonusRange(distance, currentRange, context.rangeBonus()))
                 return;
 
-            var relicData = context.relic().getRelicData(player, context.stack());
-            var ability = relicData.getAbilitiesData().getAbilityData("piston");
-
-            relicData.getLevelingData().addExperience("piston", "extended_break", 1D);
-            ability.getStatisticData().getMetricData("extended_breaks").addValue(1D);
+            for (var entry : context.stacks()) {
+                entry.addExperience("extended_break", 1D);
+                entry.addMetric("extended_breaks", 1D);
+            }
         }
 
         @SubscribeEvent
@@ -375,11 +328,10 @@ public class PocketPistonItem extends RAWearableRelicItem {
             if (!isBeyondPistonBonusRange(distance, currentRange, context.rangeBonus()))
                 return;
 
-            var relicData = context.relic().getRelicData(player, context.stack());
-            var ability = relicData.getAbilitiesData().getAbilityData("piston");
-
-            relicData.getLevelingData().addExperience("piston", "extended_place", 1D);
-            ability.getStatisticData().getMetricData("extended_places").addValue(1D);
+            for (var entry : context.stacks()) {
+                entry.addExperience("extended_place", 1D);
+                entry.addMetric("extended_places", 1D);
+            }
         }
     }
 }

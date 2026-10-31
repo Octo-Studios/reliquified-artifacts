@@ -6,6 +6,7 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -121,14 +122,14 @@ public class KittySlippersItem extends RAWearableRelicItem {
             var bonus = Math.max(0D, aura.getStatData("crouch_speed_bonus").getValue());
 
             if (bonus > 0D)
-                EntityUtils.resetAttribute(player, stack, Attributes.SNEAKING_SPEED, (float) (bonus * 0.3D), AttributeModifier.Operation.ADD_VALUE);
+                EntityUtils.resetAttribute(slotContext, stack, Attributes.SNEAKING_SPEED, (float) (bonus * 0.3D), AttributeModifier.Operation.ADD_VALUE);
             else
-                EntityUtils.removeAttribute(player, stack, Attributes.SNEAKING_SPEED, AttributeModifier.Operation.ADD_VALUE);
+                EntityUtils.removeAttribute(slotContext, stack, Attributes.SNEAKING_SPEED, AttributeModifier.Operation.ADD_VALUE);
 
             if (player.tickCount % 20 == 0 && player.isShiftKeyDown() && player.getKnownMovement().multiply(1D, 0D, 1D).length() > 1.0E-4D)
                 aura.getStatisticData().getMetricData("crouch_movement_time").addValue(1D);
         } else {
-            EntityUtils.removeAttribute(player, stack, Attributes.SNEAKING_SPEED, AttributeModifier.Operation.ADD_VALUE);
+            EntityUtils.removeAttribute(slotContext, stack, Attributes.SNEAKING_SPEED, AttributeModifier.Operation.ADD_VALUE);
         }
 
         var nineLives = this.getRelicData(player, stack).getAbilitiesData().getAbilityData("nine_lives");
@@ -150,7 +151,7 @@ public class KittySlippersItem extends RAWearableRelicItem {
             return;
 
         setDodgeReady(stack, false);
-        EntityUtils.removeAttribute(player, stack, Attributes.SNEAKING_SPEED, AttributeModifier.Operation.ADD_VALUE);
+        EntityUtils.removeAttribute(slotContext, stack, Attributes.SNEAKING_SPEED, AttributeModifier.Operation.ADD_VALUE);
     }
 
     private boolean isDodgeReady(ItemStack stack) {
@@ -245,13 +246,9 @@ public class KittySlippersItem extends RAWearableRelicItem {
                 return;
 
             var originalAmount = event.getAmount();
-            var dodgeChance = 0D;
-            KittySlippersItem dodgeRelic = null;
-            ItemStack dodgeStack = ItemStack.EMPTY;
-            var hasDodgeRoll = false;
+            var dodged = (RelicStacks.Entry) null;
             var fallReduction = 0D;
-            KittySlippersItem fallRelic = null;
-            ItemStack fallStack = ItemStack.EMPTY;
+            var fallContributions = new java.util.LinkedHashMap<RelicStacks.Entry, Double>();
             var isFallDamage = event.getSource().is(DamageTypes.FALL);
 
             for (var stack : EntityUtils.findEquippedCurios(player, ModItems.KITTY_SLIPPERS.value())) {
@@ -265,53 +262,44 @@ public class KittySlippersItem extends RAWearableRelicItem {
                 if (!nineLives.canPlayerUse(player)) {
                     relic.setDodgeReady(stack, false);
                 } else if (nineLives.getRankModifierData("evasion").isEnabled() && relic.isDodgeReady(stack)) {
-                    hasDodgeRoll = true;
+                    relic.setDodgeReady(stack, false);
+
                     var value = Math.max(0D, Math.min(1D, nineLives.getStatData("evasion_chance").getValue()));
 
-                    if (dodgeRelic == null || value > dodgeChance) {
-                        dodgeChance = value;
-                        dodgeRelic = relic;
-                        dodgeStack = stack;
-                    }
-
-                    relic.setDodgeReady(stack, false);
+                    if (dodged == null && value > 0D && player.getRandom().nextDouble() <= value)
+                        dodged = new RelicStacks.Entry(player, stack, relic, nineLives);
                 }
 
                 if (isFallDamage && aura.canPlayerUse(player) && aura.getRankModifierData("soft_landing").isEnabled()) {
                     var value = Math.max(0D, Math.min(1D, aura.getStatData("fall_damage_reduction").getValue()));
 
-                    if (fallRelic == null || value > fallReduction) {
-                        fallReduction = value;
-                        fallRelic = relic;
-                        fallStack = stack;
+                    if (value > 0D) {
+                        fallReduction += value;
+                        fallContributions.put(new RelicStacks.Entry(player, stack, relic, aura), value);
                     }
                 }
             }
 
-            if (hasDodgeRoll && dodgeChance > 0D && player.getRandom().nextDouble() <= dodgeChance) {
+            if (dodged != null) {
                 event.setAmount(0F);
                 event.setCanceled(true);
 
-                if (dodgeRelic != null && !dodgeStack.isEmpty()) {
-                    var relicData = dodgeRelic.getRelicData(player, dodgeStack);
-                    var ability = relicData.getAbilitiesData().getAbilityData("nine_lives");
-
-                    relicData.getLevelingData().addExperience("nine_lives", "evasion_miss", 1D);
-                    ability.getStatisticData().getMetricData("evasion_misses").addValue(1D);
-                }
+                dodged.addExperience("evasion_miss", 1D);
+                dodged.addMetric("evasion_misses", 1D);
 
                 return;
             }
 
             if (isFallDamage && fallReduction > 0D) {
-                var newAmount = (float) (originalAmount * (1D - fallReduction));
+                var newAmount = (float) (originalAmount * (1D - Math.min(1D, fallReduction)));
                 event.setAmount(newAmount);
 
                 var reduced = Math.max(0F, originalAmount - newAmount);
 
-                if (reduced > 0F && fallRelic != null && !fallStack.isEmpty())
-                    fallRelic.getRelicData(player, fallStack).getAbilitiesData().getAbilityData("feline_aura")
-                            .getStatisticData().getMetricData("fall_damage_reduced").addValue(reduced);
+                if (reduced > 0F) {
+                    for (var contribution : fallContributions.entrySet())
+                        contribution.getKey().addMetric("fall_damage_reduced", reduced * contribution.getValue() / fallReduction);
+                }
             }
         }
 
@@ -327,9 +315,7 @@ public class KittySlippersItem extends RAWearableRelicItem {
             if (event.getNewDamage() < lethalThreshold)
                 return;
 
-            var chance = 0D;
-            KittySlippersItem survivalRelic = null;
-            ItemStack survivalStack = ItemStack.EMPTY;
+            var survived = (RelicStacks.Entry) null;
 
             for (var stack : EntityUtils.findEquippedCurios(entity, ModItems.KITTY_SLIPPERS.value())) {
                 if (!(stack.getItem() instanceof KittySlippersItem relic))
@@ -344,14 +330,11 @@ public class KittySlippersItem extends RAWearableRelicItem {
 
                 var value = Math.max(0D, Math.min(1D, ability.getStatData("survival_chance").getValue()));
 
-                if (survivalRelic == null || value > chance) {
-                    chance = value;
-                    survivalRelic = relic;
-                    survivalStack = stack;
-                }
+                if (survived == null && value > 0D && entity.getRandom().nextDouble() <= value)
+                    survived = new RelicStacks.Entry(player, stack, relic, ability);
             }
 
-            if (chance <= 0D || survivalRelic == null || survivalStack.isEmpty() || entity.getRandom().nextDouble() > chance)
+            if (survived == null)
                 return;
 
             var originalDamage = event.getNewDamage();
@@ -361,12 +344,10 @@ public class KittySlippersItem extends RAWearableRelicItem {
 
             event.setNewDamage(newDamage);
 
-            var relicData = survivalRelic.getRelicData(player, survivalStack);
-            var ability = relicData.getAbilitiesData().getAbilityData("nine_lives");
-
             if (canceledDamage > 0F)
-                relicData.getLevelingData().addExperience("nine_lives", "survival_trigger", canceledDamage);
-            ability.getStatisticData().getMetricData("survival_triggers").addValue(1D);
+                survived.addExperience("survival_trigger", canceledDamage);
+
+            survived.addMetric("survival_triggers", 1D);
         }
 
         @SubscribeEvent
@@ -390,4 +371,3 @@ public class KittySlippersItem extends RAWearableRelicItem {
         }
     }
 }
-

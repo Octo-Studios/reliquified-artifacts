@@ -1,10 +1,8 @@
 package it.hurts.shatterbyte.reliquified_artifacts.network.packets;
 
-import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.items.charm.CloudInBottleItem;
 import it.hurts.sskirillss.relics.api.relics.IRelicItem;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.FlawlessUtils;
 import it.hurts.sskirillss.relics.utils.ParticleUtils;
 import lombok.Getter;
@@ -49,7 +47,7 @@ public class DoubleJumpPacket implements CustomPacketPayload {
     public void handle(IPayloadContext ctx) {
         ctx.enqueueWork(() -> {
             var player = ctx.player();
-            var stack = EntityUtils.findEquippedCurio(player, ModItems.CLOUD_IN_A_BOTTLE.value());
+            var stack = CloudInBottleItem.findAirJumpStack(player);
 
             if (!(stack.getItem() instanceof CloudInBottleItem relic))
                 return;

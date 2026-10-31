@@ -6,6 +6,7 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -261,43 +262,26 @@ public class ChorusTotemItem extends RAWearableRelicItem {
                 return;
 
             var bonus = 0D;
-            ChorusTotemItem bestRelic = null;
-            ItemStack bestStack = ItemStack.EMPTY;
+            var baseHeal = event.getAmount();
 
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.CHORUS_TOTEM.value())) {
-                if (!(stack.getItem() instanceof ChorusTotemItem relic))
+            for (var entry : RelicStackingUtils.stacks(player, ModItems.CHORUS_TOTEM.value(), "chorus").withRank("recovery")) {
+                if (((ChorusTotemItem) entry.relic()).getRegenBoostTicks(entry.stack()) <= 0)
                     continue;
 
-                if (relic.getRegenBoostTicks(stack) <= 0)
+                var value = Math.max(0D, entry.stat("regen_boost"));
+
+                if (value <= 0D)
                     continue;
 
-                var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("chorus");
+                bonus += value;
 
-                if (!ability.canPlayerUse(player) || !ability.getRankModifierData("recovery").isEnabled())
-                    continue;
-
-                var value = Math.max(0D, ability.getStatData("regen_boost").getValue());
-
-                if (value > bonus) {
-                    bonus = value;
-                    bestRelic = relic;
-                    bestStack = stack;
-                }
+                entry.addMetric("recovery_healed", baseHeal * value);
             }
 
             if (bonus <= 0D)
                 return;
 
-            var baseHeal = event.getAmount();
-            var boostedHeal = (float) (baseHeal * (1D + bonus));
-            var extraHeal = Math.max(0F, boostedHeal - baseHeal);
-
-            event.setAmount(boostedHeal);
-
-            if (bestRelic != null && extraHeal > 0F) {
-                var ability = bestRelic.getRelicData(player, bestStack).getAbilitiesData().getAbilityData("chorus");
-                ability.getStatisticData().getMetricData("recovery_healed").addValue(extraHeal);
-            }
+            event.setAmount((float) (baseHeal * (1D + bonus)));
         }
     }
 }

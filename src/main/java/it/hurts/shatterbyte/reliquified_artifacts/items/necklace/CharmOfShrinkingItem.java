@@ -6,6 +6,8 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -16,7 +18,6 @@ import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.damagesource.DamageTypes;
@@ -260,68 +261,55 @@ public class CharmOfShrinkingItem extends RAWearableRelicItem {
 
             var isFallDamage = event.getSource().is(DamageTypes.FALL);
             var fallReduction = 0D;
-            CharmOfShrinkingItem fallRelic = null;
-            ItemStack fallStack = ItemStack.EMPTY;
             var evasionChance = 0D;
-            CharmOfShrinkingItem evasionRelic = null;
-            ItemStack evasionStack = ItemStack.EMPTY;
+            var fallContributions = new java.util.LinkedHashMap<RelicStacks.Entry, Double>();
+            var evasionContributions = new java.util.LinkedHashMap<RelicStacks.Entry, Double>();
 
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.CHARM_OF_SHRINKING.value())) {
-                if (!(stack.getItem() instanceof CharmOfShrinkingItem relic))
-                    continue;
-
-                var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("size");
-
-                if (!ability.canPlayerUse(player))
-                    continue;
-
-                var scale = relic.getCurrentScale(stack);
+            for (var entry : RelicStackingUtils.stacks(player, ModItems.CHARM_OF_SHRINKING.value(), "size")) {
+                var scale = ((CharmOfShrinkingItem) entry.relic()).getCurrentScale(entry.stack());
 
                 if (scale >= 1D)
                     continue;
 
                 var shrinkDelta = 1D - scale;
 
-                if (isFallDamage && ability.getRankModifierData("fall_resistance").isEnabled()) {
-                    var perSize = Math.max(0D, ability.getStatData("fall_reduction_per_size").getValue());
-                    var reduction = Math.max(0D, Math.min(1D, shrinkDelta * perSize));
+                if (isFallDamage && entry.rank("fall_resistance")) {
+                    var reduction = Math.max(0D, Math.min(1D, shrinkDelta * Math.max(0D, entry.stat("fall_reduction_per_size"))));
 
-                    if (reduction > fallReduction) {
-                        fallReduction = reduction;
-                        fallRelic = relic;
-                        fallStack = stack;
+                    if (reduction > 0D) {
+                        fallReduction += reduction;
+                        fallContributions.put(entry, reduction);
                     }
                 }
 
-                if (ability.getRankModifierData("evasion").isEnabled()) {
-                    var perSize = Math.max(0D, ability.getStatData("evasion_per_size").getValue());
-                    var chance = Math.max(0D, Math.min(1D, shrinkDelta * perSize));
+                if (entry.rank("evasion")) {
+                    var chance = Math.max(0D, Math.min(1D, shrinkDelta * Math.max(0D, entry.stat("evasion_per_size"))));
 
-                    if (chance > evasionChance) {
-                        evasionChance = chance;
-                        evasionRelic = relic;
-                        evasionStack = stack;
+                    if (chance > 0D) {
+                        evasionChance += chance;
+                        evasionContributions.put(entry, chance);
                     }
                 }
             }
 
             if (isFallDamage && fallReduction > 0D) {
                 var baseDamage = event.getAmount();
-                var reducedDamage = (float) Math.max(0D, baseDamage * (1D - fallReduction));
+                var reducedDamage = (float) Math.max(0D, baseDamage * (1D - Math.min(1D, fallReduction)));
                 var reduced = Math.max(0F, baseDamage - reducedDamage);
 
                 event.setAmount(reducedDamage);
 
-                if (fallRelic != null && reduced > 0F) {
-                    var relicData = fallRelic.getRelicData(player, fallStack);
-                    var ability = relicData.getAbilitiesData().getAbilityData("size");
+                if (reduced > 0F) {
+                    for (var contribution : fallContributions.entrySet()) {
+                        var share = reduced * contribution.getValue() / fallReduction;
 
-                    relicData.getLevelingData().addExperience("size", "fall_reduced", reduced);
-                    ability.getStatisticData().getMetricData("fall_damage_reduced").addValue(reduced);
+                        contribution.getKey().addExperience("fall_reduced", share);
+                        contribution.getKey().addMetric("fall_damage_reduced", share);
+                    }
                 }
             }
 
-            if (evasionChance <= 0D || player.getRandom().nextDouble() > evasionChance)
+            if (evasionChance <= 0D || player.getRandom().nextDouble() > Math.min(1D, evasionChance))
                 return;
 
             var avoidedDamage = Math.max(0F, event.getAmount());
@@ -329,13 +317,10 @@ public class CharmOfShrinkingItem extends RAWearableRelicItem {
             event.setAmount(0F);
             event.setCanceled(true);
 
-            if (evasionRelic != null) {
-                var relicData = evasionRelic.getRelicData(player, evasionStack);
-                var ability = relicData.getAbilitiesData().getAbilityData("size");
-
-                relicData.getLevelingData().addExperience("size", "evasion_parry", 1D);
-                ability.getStatisticData().getMetricData("evasion_misses").addValue(1D);
-                ability.getStatisticData().getMetricData("evasion_damage_avoided").addValue(avoidedDamage);
+            for (var entry : evasionContributions.keySet()) {
+                entry.addExperience("evasion_parry", 1D);
+                entry.addMetric("evasion_misses", 1D);
+                entry.addMetric("evasion_damage_avoided", avoidedDamage);
             }
         }
     }

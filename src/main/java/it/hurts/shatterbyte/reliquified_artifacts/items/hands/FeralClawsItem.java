@@ -80,7 +80,7 @@ public class FeralClawsItem extends RAWearableRelicItem {
             return;
 
         clearState(stack);
-        EntityUtils.removeAttribute(player, stack, Attributes.ATTACK_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+        EntityUtils.removeAttribute(slotContext, stack, Attributes.ATTACK_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
     }
 
     @Override
@@ -92,7 +92,7 @@ public class FeralClawsItem extends RAWearableRelicItem {
 
         if (!ability.canPlayerUse(player)) {
             clearState(stack);
-            EntityUtils.removeAttribute(player, stack, Attributes.ATTACK_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            EntityUtils.removeAttribute(slotContext, stack, Attributes.ATTACK_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
 
             return;
         }
@@ -122,7 +122,7 @@ public class FeralClawsItem extends RAWearableRelicItem {
 
         if (charges <= 0) {
             clearState(stack);
-            EntityUtils.removeAttribute(player, stack, Attributes.ATTACK_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            EntityUtils.removeAttribute(slotContext, stack, Attributes.ATTACK_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
 
             return;
         }
@@ -130,9 +130,9 @@ public class FeralClawsItem extends RAWearableRelicItem {
         var bonus = Math.max(0D, ability.getStatData("attack_speed_per_charge").getValue()) * charges;
 
         if (bonus <= 0D)
-            EntityUtils.removeAttribute(player, stack, Attributes.ATTACK_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            EntityUtils.removeAttribute(slotContext, stack, Attributes.ATTACK_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
         else
-            EntityUtils.resetAttribute(player, stack, Attributes.ATTACK_SPEED, (float) bonus, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            EntityUtils.resetAttribute(slotContext, stack, Attributes.ATTACK_SPEED, (float) bonus, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
     }
 
     private static int secondsToTicks(double seconds) {
@@ -256,7 +256,7 @@ public class FeralClawsItem extends RAWearableRelicItem {
                     continue;
 
                 var value = Math.max(0D, Math.min(1D, ability.getStatData("invulnerability_reduction").getValue()));
-                reduction = Math.max(reduction, value);
+                reduction = Math.min(1D, reduction + value);
             }
 
             if (reduction <= 0D)

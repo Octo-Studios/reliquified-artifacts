@@ -6,6 +6,7 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -17,6 +18,7 @@ import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.item.ItemStack;
@@ -158,44 +160,51 @@ public class DiggingClawsItem extends RAWearableRelicItem {
         @SubscribeEvent
         public static void onBreakSpeed(PlayerEvent.BreakSpeed event) {
             var player = event.getEntity();
-            var relicStack = EntityUtils.findEquippedCurio(player, ModItems.DIGGING_CLAWS.value());
-
-            if (!(relicStack.getItem() instanceof DiggingClawsItem relic))
-                return;
-
-            var ability = relic.getRelicData(player, relicStack).getAbilitiesData().getAbilityData("digging");
-
-            if (!ability.canPlayerUse(player)) {
-                relic.setStreakCount(relicStack, 0);
-                relic.setLastBreakTick(relicStack, -1L);
-
-                return;
-            }
+            resetDisabledStreaks(player);
 
             var gameTime = player.level().getGameTime();
-            var lastBreakTick = relic.getLastBreakTick(relicStack);
-            var windowTicks = secondsToTicks(ability.getStatData("momentum_window").getValue());
+            var speedMultiplier = 1D;
+            var active = false;
 
-            if (lastBreakTick < 0L || gameTime - lastBreakTick > windowTicks)
-                relic.setStreakCount(relicStack, 0);
+            for (var entry : RelicStackingUtils.stacks(player, ModItems.DIGGING_CLAWS.value(), "digging")) {
+                var relic = (DiggingClawsItem) entry.relic();
+                var relicStack = entry.stack();
+                var lastBreakTick = relic.getLastBreakTick(relicStack);
+                var windowTicks = secondsToTicks(entry.stat("momentum_window"));
 
-            var speedMultiplier = 1D + Math.max(0D, ability.getStatData("speed").getValue());
+                if (lastBreakTick < 0L || gameTime - lastBreakTick > windowTicks)
+                    relic.setStreakCount(relicStack, 0);
 
-            if (ability.getRankModifierData("bare_hands").isEnabled()) {
-                var heldItem = player.getMainHandItem();
+                active = true;
+                speedMultiplier += Math.max(0D, entry.stat("speed"));
 
-                if (!heldItem.has(DataComponents.TOOL))
-                    speedMultiplier += Math.max(0D, ability.getStatData("bare_hands_speed").getValue());
+                if (entry.rank("bare_hands") && !player.getMainHandItem().has(DataComponents.TOOL))
+                    speedMultiplier += Math.max(0D, entry.stat("bare_hands_speed"));
+
+                if (entry.rank("momentum")) {
+                    var streak = relic.getStreakCount(relicStack);
+
+                    if (streak > 0)
+                        speedMultiplier += Math.max(0D, entry.stat("momentum_per_block")) * streak;
+                }
             }
 
-            if (ability.getRankModifierData("momentum").isEnabled()) {
-                var streak = relic.getStreakCount(relicStack);
-
-                if (streak > 0)
-                    speedMultiplier += Math.max(0D, ability.getStatData("momentum_per_block").getValue()) * streak;
-            }
+            if (!active)
+                return;
 
             event.setNewSpeed((float) Math.max(0D, event.getNewSpeed() * speedMultiplier));
+        }
+
+        private static void resetDisabledStreaks(Player player) {
+            for (var relicStack : EntityUtils.findEquippedCurios(player, ModItems.DIGGING_CLAWS.value())) {
+                if (!(relicStack.getItem() instanceof DiggingClawsItem relic))
+                    continue;
+
+                if (!relic.getRelicData(player, relicStack).getAbilitiesData().getAbilityData("digging").canPlayerUse(player)) {
+                    relic.setStreakCount(relicStack, 0);
+                    relic.setLastBreakTick(relicStack, -1L);
+                }
+            }
         }
 
         @SubscribeEvent
@@ -208,33 +217,25 @@ public class DiggingClawsItem extends RAWearableRelicItem {
             if (event.getState().getDestroySpeed(player.level(), event.getPos()) <= 0F)
                 return;
 
-            var relicStack = EntityUtils.findEquippedCurio(player, ModItems.DIGGING_CLAWS.value());
-
-            if (!(relicStack.getItem() instanceof DiggingClawsItem relic))
-                return;
-
-            var relicData = relic.getRelicData(player, relicStack);
-            var ability = relicData.getAbilitiesData().getAbilityData("digging");
-
-            if (!ability.canPlayerUse(player)) {
-                relic.setStreakCount(relicStack, 0);
-                relic.setLastBreakTick(relicStack, -1L);
-
-                return;
-            }
+            resetDisabledStreaks(player);
 
             var gameTime = player.level().getGameTime();
-            var lastBreakTick = relic.getLastBreakTick(relicStack);
-            var windowTicks = secondsToTicks(ability.getStatData("momentum_window").getValue());
-            var streak = lastBreakTick >= 0L && gameTime - lastBreakTick <= windowTicks ? relic.getStreakCount(relicStack) + 1 : 1;
 
-            relic.setStreakCount(relicStack, streak);
-            relic.setLastBreakTick(relicStack, gameTime);
+            for (var entry : RelicStackingUtils.stacks(player, ModItems.DIGGING_CLAWS.value(), "digging")) {
+                var relic = (DiggingClawsItem) entry.relic();
+                var relicStack = entry.stack();
+                var lastBreakTick = relic.getLastBreakTick(relicStack);
+                var windowTicks = secondsToTicks(entry.stat("momentum_window"));
+                var streak = lastBreakTick >= 0L && gameTime - lastBreakTick <= windowTicks ? relic.getStreakCount(relicStack) + 1 : 1;
 
-            ability.getStatisticData().getMetricData("mined_blocks").addValue(1D);
+                relic.setStreakCount(relicStack, streak);
+                relic.setLastBreakTick(relicStack, gameTime);
 
-            if (player.getRandom().nextFloat() <= 0.1F)
-                relicData.getLevelingData().addExperience("digging", "mined_block", 1D);
+                entry.addMetric("mined_blocks", 1D);
+
+                if (player.getRandom().nextFloat() <= 0.1F)
+                    entry.addExperience("mined_block", 1D);
+            }
         }
 
         @SubscribeEvent
@@ -243,14 +244,7 @@ public class DiggingClawsItem extends RAWearableRelicItem {
                 return;
 
             var player = event.getEntity();
-            var relicStack = EntityUtils.findEquippedCurio(player, ModItems.DIGGING_CLAWS.value());
-
-            if (!(relicStack.getItem() instanceof DiggingClawsItem relic))
-                return;
-
-            var ability = relic.getRelicData(player, relicStack).getAbilitiesData().getAbilityData("digging");
-
-            if (!ability.canPlayerUse(player) || !ability.getRankModifierData("mastery").isEnabled())
+            if (RelicStackingUtils.stacks(player, ModItems.DIGGING_CLAWS.value(), "digging").withRank("mastery").isEmpty())
                 return;
 
             if (canHarvestWithTierBonus(player.getMainHandItem(), event.getTargetBlock()))

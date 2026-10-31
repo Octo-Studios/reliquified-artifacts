@@ -6,6 +6,7 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -16,7 +17,6 @@ import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
@@ -106,7 +106,9 @@ public class ObsidianSkullItem extends RAWearableRelicItem {
         var lavaTicks = Math.max(0, Math.min(maxLavaTicks, getLavaTicks(stack)));
         var protectedInLava = player.isInLava() && lavaTicks > 0;
 
-        if (protectedInLava && player.tickCount % 20 == 0) {
+        var consumer = isLavaConsumer(player, stack);
+
+        if (protectedInLava && consumer && player.tickCount % 20 == 0) {
             relicData.getLevelingData().addExperience("lava", "lava_second", 1D);
             ability.getStatisticData().getMetricData("lava_duration").addValue(1D);
         }
@@ -122,7 +124,9 @@ public class ObsidianSkullItem extends RAWearableRelicItem {
 
         if (player.isInLava()) {
             if (lavaTicks > 0) {
-                lavaTicks--;
+                if (consumer)
+                    lavaTicks--;
+
                 player.clearFire();
             }
         } else if (lavaTicks < maxLavaTicks) {
@@ -130,6 +134,15 @@ public class ObsidianSkullItem extends RAWearableRelicItem {
         }
 
         setLavaTicks(stack, lavaTicks);
+    }
+
+    private boolean isLavaConsumer(Player player, ItemStack stack) {
+        for (var other : RelicStackingUtils.stacks(player, ModItems.OBSIDIAN_SKULL.value(), "lava")) {
+            if (((ObsidianSkullItem) other.relic()).getLavaTicks(other.stack()) > 0)
+                return other.stack() == stack;
+        }
+
+        return false;
     }
 
     private int getMaxLavaTicks(double seconds) {
@@ -156,24 +169,19 @@ public class ObsidianSkullItem extends RAWearableRelicItem {
         if (player == null || !player.isInLava())
             return 0D;
 
-        var stack = EntityUtils.findEquippedCurio(player, ModItems.OBSIDIAN_SKULL.value());
+        var bonus = 0D;
 
-        if (!(stack.getItem() instanceof ObsidianSkullItem relic))
-            return 0D;
+        for (var entry : RelicStackingUtils.stacks(player, ModItems.OBSIDIAN_SKULL.value(), "lava").withRank("heat_surge")) {
+            var relic = (ObsidianSkullItem) entry.relic();
+            var maxLavaTicks = relic.getMaxLavaTicks(entry.stat("duration"));
+            var lavaTicks = Math.max(0, Math.min(maxLavaTicks, relic.getLavaTicks(entry.stack())));
+            var isLowReserve = lavaTicks > 0 && lavaTicks <= Math.max(1, maxLavaTicks / 4);
 
-        var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("lava");
+            if (isLowReserve)
+                bonus += Math.max(0D, entry.stat("low_reserve_speed_bonus"));
+        }
 
-        if (!ability.canPlayerUse(player) || !ability.getRankModifierData("heat_surge").isEnabled())
-            return 0D;
-
-        var maxLavaTicks = relic.getMaxLavaTicks(ability.getStatData("duration").getValue());
-        var lavaTicks = Math.max(0, Math.min(maxLavaTicks, relic.getLavaTicks(stack)));
-        var isLowReserve = lavaTicks > 0 && lavaTicks <= Math.max(1, maxLavaTicks / 4);
-
-        if (!isLowReserve)
-            return 0D;
-
-        return Math.max(0D, ability.getStatData("low_reserve_speed_bonus").getValue());
+        return bonus;
     }
 
     private static boolean isLandingInLava(Player player) {
@@ -207,17 +215,9 @@ public class ObsidianSkullItem extends RAWearableRelicItem {
             if (!(event.getEntity() instanceof Player player) || player.level().isClientSide() || !player.isInLava())
                 return;
 
-            var stack = EntityUtils.findEquippedCurio(player, ModItems.OBSIDIAN_SKULL.value());
+            var entries = RelicStackingUtils.stacks(player, ModItems.OBSIDIAN_SKULL.value(), "lava").filter(entry -> ((ObsidianSkullItem) entry.relic()).getLavaTicks(entry.stack()) > 0);
 
-            if (!(stack.getItem() instanceof ObsidianSkullItem relic))
-                return;
-
-            var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("lava");
-
-            if (!ability.canPlayerUse(player))
-                return;
-
-            if (relic.getLavaTicks(stack) <= 0)
+            if (entries.isEmpty())
                 return;
 
             if (event.getSource().is(DamageTypes.LAVA) || event.getSource().is(DamageTypes.IN_FIRE) || event.getSource().is(DamageTypes.ON_FIRE)) {
@@ -226,20 +226,29 @@ public class ObsidianSkullItem extends RAWearableRelicItem {
                 return;
             }
 
-            if (ability.getRankModifierData("obsidian_skin").isEnabled()) {
-                var reduction = Math.max(0D, Math.min(1D, ability.getStatData("damage_reduction").getValue()));
+            var reduction = 0D;
 
-                if (reduction > 0D) {
-                    var baseDamage = event.getAmount();
-                    var reducedDamage = (float) Math.max(0D, baseDamage * (1D - reduction));
-                    var blockedDamage = Math.max(0F, baseDamage - reducedDamage);
+            for (var entry : entries.withRank("obsidian_skin"))
+                reduction += Math.max(0D, Math.min(1D, entry.stat("damage_reduction")));
 
-                    event.setAmount(reducedDamage);
+            if (reduction <= 0D)
+                return;
 
-                    if (blockedDamage > 0F)
-                        ability.getStatisticData().getMetricData("damage_reduced").addValue(blockedDamage);
-                }
-            }
+            var total = reduction;
+
+            reduction = Math.min(1D, reduction);
+
+            var baseDamage = event.getAmount();
+            var reducedDamage = (float) Math.max(0D, baseDamage * (1D - reduction));
+            var blockedDamage = Math.max(0F, baseDamage - reducedDamage);
+
+            event.setAmount(reducedDamage);
+
+            if (blockedDamage <= 0F)
+                return;
+
+            for (var entry : entries.withRank("obsidian_skin"))
+                entry.addMetric("damage_reduced", blockedDamage * Math.max(0D, Math.min(1D, entry.stat("damage_reduction"))) / total);
         }
 
         @SubscribeEvent
@@ -247,23 +256,18 @@ public class ObsidianSkullItem extends RAWearableRelicItem {
             if (!(event.getEntity() instanceof Player player) || player.level().isClientSide() || event.getDistance() <= 0F)
                 return;
 
-            var stack = EntityUtils.findEquippedCurio(player, ModItems.OBSIDIAN_SKULL.value());
+            var entries = RelicStackingUtils.stacks(player, ModItems.OBSIDIAN_SKULL.value(), "lava").withRank("lava_launch")
+                    .filter(entry -> ((ObsidianSkullItem) entry.relic()).getLavaTicks(entry.stack()) > 0);
 
-            if (!(stack.getItem() instanceof ObsidianSkullItem relic))
-                return;
-
-            var relicData = relic.getRelicData(player, stack);
-            var ability = relicData.getAbilitiesData().getAbilityData("lava");
-
-            if (!ability.canPlayerUse(player) || !ability.getRankModifierData("lava_launch").isEnabled() || relic.getLavaTicks(stack) <= 0)
-                return;
-
-            if (!isLandingInLava(player))
+            if (entries.isEmpty() || !isLandingInLava(player))
                 return;
 
             event.setCanceled(true);
-            relicData.getLevelingData().addExperience("lava", "safe_fall", 1D);
-            ability.getStatisticData().getMetricData("safe_falls").addValue(1D);
+
+            for (var entry : entries) {
+                entry.addExperience("safe_fall", 1D);
+                entry.addMetric("safe_falls", 1D);
+            }
         }
     }
 }

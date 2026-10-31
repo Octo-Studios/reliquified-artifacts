@@ -6,6 +6,7 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -209,70 +210,36 @@ public class OnionRingItem extends RAWearableRelicItem {
                 return;
 
             var instantBreakBlock = event.getState().getDestroySpeed(player.level(), event.getPos()) <= 0F;
-            var minedRelic = (OnionRingItem) null;
-            var minedStack = ItemStack.EMPTY;
-            var bestMiningWeight = -1D;
-            var chance = 0D;
-            var sustenanceRelic = (OnionRingItem) null;
-            var sustenanceStack = ItemStack.EMPTY;
+            var entries = RelicStackingUtils.stacks(player, ModItems.ONION_RING.value(), "hunger_mining");
 
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.ONION_RING.value())) {
-                if (!(stack.getItem() instanceof OnionRingItem relic))
-                    continue;
+            if (!instantBreakBlock) {
+                for (var entry : entries) {
+                    entry.addMetric("mined_blocks", 1D);
 
-                var relicData = relic.getRelicData(player, stack);
-                var ability = relicData.getAbilitiesData().getAbilityData("hunger_mining");
-
-                if (!ability.canPlayerUse(player))
-                    continue;
-
-                var miningWeight = Math.max(0D, ability.getStatData("speed_per_hunger").getValue());
-
-                if (minedRelic == null || miningWeight > bestMiningWeight) {
-                    minedRelic = relic;
-                    minedStack = stack;
-                    bestMiningWeight = miningWeight;
-                }
-
-                if (!ability.getRankModifierData("sustenance").isEnabled())
-                    continue;
-
-                var value = Math.max(0D, Math.min(1D, ability.getStatData("hunger_restore_chance").getValue()));
-
-                if (sustenanceRelic == null || value > chance) {
-                    chance = value;
-                    sustenanceRelic = relic;
-                    sustenanceStack = stack;
+                    if (player.getRandom().nextFloat() <= 0.1F)
+                        entry.addExperience("mined_block", 1D);
                 }
             }
 
-            if (!instantBreakBlock && minedRelic != null) {
-                var relicData = minedRelic.getRelicData(player, minedStack);
-                var ability = relicData.getAbilitiesData().getAbilityData("hunger_mining");
+            for (var entry : entries.withRank("sustenance")) {
+                var chance = Math.max(0D, Math.min(1D, entry.stat("hunger_restore_chance")));
 
-                ability.getStatisticData().getMetricData("mined_blocks").addValue(1D);
+                if (chance <= 0D || player.getRandom().nextDouble() > chance)
+                    continue;
 
-                if (player.getRandom().nextFloat() <= 0.1F)
-                    relicData.getLevelingData().addExperience("hunger_mining", "mined_block", 1D);
+                var foodData = player.getFoodData();
+                var beforeHunger = foodData.getFoodLevel();
+
+                foodData.eat(1, 0F);
+
+                var restored = Math.max(0, foodData.getFoodLevel() - beforeHunger);
+
+                if (restored <= 0)
+                    continue;
+
+                entry.addExperience("sustenance_hunger", restored);
+                entry.addMetric("sustenance_hunger_restored", restored);
             }
-
-            if (chance <= 0D || sustenanceRelic == null || player.getRandom().nextDouble() > chance)
-                return;
-
-            var foodData = player.getFoodData();
-            var beforeHunger = foodData.getFoodLevel();
-
-            foodData.eat(1, 0F);
-
-            var restoredHunger = Math.max(0, foodData.getFoodLevel() - beforeHunger);
-
-            if (restoredHunger <= 0)
-                return;
-
-            var relicData = sustenanceRelic.getRelicData(player, sustenanceStack);
-
-            relicData.getLevelingData().addExperience("hunger_mining", "sustenance_hunger", restoredHunger);
-            relicData.getAbilitiesData().getAbilityData("hunger_mining").getStatisticData().getMetricData("sustenance_hunger_restored").addValue(restoredHunger);
         }
     }
 }

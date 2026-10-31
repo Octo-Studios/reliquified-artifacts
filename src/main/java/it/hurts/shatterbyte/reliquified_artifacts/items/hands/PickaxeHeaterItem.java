@@ -6,6 +6,8 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -237,50 +239,53 @@ public class PickaxeHeaterItem extends RAWearableRelicItem {
             if (!event.getState().is(Tags.Blocks.ORES) || !(event.getTool().getItem() instanceof PickaxeItem))
                 return;
 
-            var relicStack = EntityUtils.findEquippedCurio(player, ModItems.PICKAXE_HEATER.value());
-
-            if (!(relicStack.getItem() instanceof PickaxeHeaterItem relic))
-                return;
-
-            var relicData = relic.getRelicData(player, relicStack);
-            var ability = relicData.getAbilitiesData().getAbilityData("heating");
-
-            if (!ability.canPlayerUse(player)) {
-                relic.setSmeltPityStacks(relicStack, 0);
-                relic.clearPendingSmeltRoll(relicStack);
-                return;
+            for (var relicStack : EntityUtils.findEquippedCurios(player, ModItems.PICKAXE_HEATER.value())) {
+                if (relicStack.getItem() instanceof PickaxeHeaterItem relic && !relic.getRelicData(player, relicStack).getAbilitiesData().getAbilityData("heating").canPlayerUse(player)) {
+                    relic.setSmeltPityStacks(relicStack, 0);
+                    relic.clearPendingSmeltRoll(relicStack);
+                }
             }
 
-            var pendingSmeltResult = relic.getPendingSmeltResult(relicStack);
-            boolean success;
+            var successes = new java.util.ArrayList<RelicStacks.Entry>();
 
-            if (pendingSmeltResult >= 0) {
-                success = pendingSmeltResult == 1;
-                relic.clearPendingSmeltRoll(relicStack);
-            } else {
-                var chance = Math.max(0D, Math.min(1D, ability.getStatData("smelt_chance").getValue()));
+            for (var entry : RelicStackingUtils.stacks(player, ModItems.PICKAXE_HEATER.value(), "heating")) {
+                var relic = (PickaxeHeaterItem) entry.relic();
+                var relicStack = entry.stack();
+                var pendingSmeltResult = relic.getPendingSmeltResult(relicStack);
+                boolean success;
 
-                if (ability.getRankModifierData("overheat").isEnabled())
-                    chance = Math.max(0D, Math.min(1D, chance + relic.getSmeltPityStacks(relicStack) * Math.max(0D, ability.getStatData("stack_bonus").getValue())));
-                else
-                    relic.setSmeltPityStacks(relicStack, 0);
+                if (pendingSmeltResult >= 0) {
+                    success = pendingSmeltResult == 1;
+                    relic.clearPendingSmeltRoll(relicStack);
+                } else {
+                    var chance = Math.max(0D, Math.min(1D, entry.stat("smelt_chance")));
 
-                success = player.getRandom().nextDouble() <= chance;
+                    if (entry.rank("overheat"))
+                        chance = Math.max(0D, Math.min(1D, chance + relic.getSmeltPityStacks(relicStack) * Math.max(0D, entry.stat("stack_bonus"))));
+                    else
+                        relic.setSmeltPityStacks(relicStack, 0);
 
-                if (!success) {
-                    if (ability.getRankModifierData("overheat").isEnabled())
-                        relic.setSmeltPityStacks(relicStack, relic.getSmeltPityStacks(relicStack) + 1);
+                    success = player.getRandom().nextDouble() <= chance;
 
-                    return;
+                    if (!success) {
+                        if (entry.rank("overheat"))
+                            relic.setSmeltPityStacks(relicStack, relic.getSmeltPityStacks(relicStack) + 1);
+
+                        continue;
+                    }
+
+                    if (entry.rank("overheat"))
+                        relic.setSmeltPityStacks(relicStack, 0);
                 }
 
-                if (ability.getRankModifierData("overheat").isEnabled())
-                    relic.setSmeltPityStacks(relicStack, 0);
+                if (success)
+                    successes.add(entry);
             }
 
-            if (!success)
+            if (successes.isEmpty())
                 return;
 
+            var relic = (PickaxeHeaterItem) successes.getFirst().relic();
             var smeltedBlock = false;
 
             for (var dropEntity : event.getDrops()) {
@@ -296,8 +301,10 @@ public class PickaxeHeaterItem extends RAWearableRelicItem {
             if (!smeltedBlock)
                 return;
 
-            relicData.getLevelingData().addExperience("heating", "smelted_block", 1D);
-            ability.getStatisticData().getMetricData("smelted_blocks").addValue(1D);
+            for (var entry : successes) {
+                entry.addExperience("smelted_block", 1D);
+                entry.addMetric("smelted_blocks", 1D);
+            }
         }
 
         @SubscribeEvent
@@ -312,28 +319,15 @@ public class PickaxeHeaterItem extends RAWearableRelicItem {
                 return;
 
             var igniteDuration = 0D;
-            PickaxeHeaterItem igniteRelic = null;
-            ItemStack igniteStack = ItemStack.EMPTY;
+            var ignitions = RelicStackingUtils.stacks(player, ModItems.PICKAXE_HEATER.value(), "heating").withRank("blazing_strike");
 
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.PICKAXE_HEATER.value())) {
-                if (!(stack.getItem() instanceof PickaxeHeaterItem relic))
-                    continue;
+            for (var entry : ignitions) {
+                var localDuration = Math.max(0D, entry.stat("ignite_duration"));
 
-                var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("heating");
-
-                if (!ability.canPlayerUse(player) || !ability.getRankModifierData("blazing_strike").isEnabled())
-                    continue;
-
-                var localDuration = Math.max(0D, ability.getStatData("ignite_duration").getValue());
-
-                if (igniteRelic == null || localDuration > igniteDuration) {
-                    igniteDuration = localDuration;
-                    igniteRelic = relic;
-                    igniteStack = stack;
-                }
+                igniteDuration += localDuration;
             }
 
-            if (igniteDuration <= 0D || igniteRelic == null)
+            if (igniteDuration <= 0D)
                 return;
 
             var target = event.getEntity();
@@ -344,11 +338,10 @@ public class PickaxeHeaterItem extends RAWearableRelicItem {
             if (wasOnFire || !target.isOnFire())
                 return;
 
-            var relicData = igniteRelic.getRelicData(player, igniteStack);
-            var ability = relicData.getAbilitiesData().getAbilityData("heating");
-
-            relicData.getLevelingData().addExperience("heating", "blazing_ignite", 1D);
-            ability.getStatisticData().getMetricData("blazing_ignites").addValue(1D);
+            for (var entry : ignitions) {
+                entry.addExperience("blazing_ignite", 1D);
+                entry.addMetric("blazing_ignites", 1D);
+            }
         }
     }
 }

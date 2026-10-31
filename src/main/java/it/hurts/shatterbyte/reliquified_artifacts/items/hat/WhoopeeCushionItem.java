@@ -18,7 +18,7 @@ import it.hurts.sskirillss.relics.init.RelicsMobEffects;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.effect.MobEffectInstance;
@@ -287,33 +287,17 @@ public class WhoopeeCushionItem extends RAWearableRelicItem {
             if (!(event.getEntity() instanceof Player player) || player.level().isClientSide() || event.getNewDamage() <= 0F)
                 return;
 
-            var chance = 0D;
-            WhoopeeCushionItem selectedRelic = null;
-            ItemStack selectedStack = ItemStack.EMPTY;
+            for (var entry : RelicStackingUtils.stacks(player, ModItems.WHOOPEE_CUSHION.value(), "push").withRank("retaliation")) {
+                var relic = (WhoopeeCushionItem) entry.relic();
 
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.WHOOPEE_CUSHION.value())) {
-                if (!(stack.getItem() instanceof WhoopeeCushionItem relic))
+                if (relic.getCooldownTicks(entry.stack()) > 0)
                     continue;
 
-                var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("push");
+                var chance = Math.max(0D, Math.min(1D, entry.stat("retaliation_chance")));
 
-                if (!ability.canPlayerUse(player) || !ability.getRankModifierData("retaliation").isEnabled() || relic.getCooldownTicks(stack) > 0)
-                    continue;
-
-                var value = Math.max(0D, Math.min(1D, ability.getStatData("retaliation_chance").getValue()));
-
-                if (value <= chance)
-                    continue;
-
-                chance = value;
-                selectedRelic = relic;
-                selectedStack = stack;
+                if (chance > 0D && player.getRandom().nextDouble() <= chance)
+                    relic.activateAbility(player, entry.stack());
             }
-
-            if (selectedRelic == null || chance <= 0D || player.getRandom().nextDouble() > chance)
-                return;
-
-            selectedRelic.activateAbility(player, selectedStack);
         }
     }
 }

@@ -5,6 +5,7 @@ import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -155,51 +156,33 @@ public class CrossNecklaceItem extends RAWearableRelicItem {
                 return;
 
             var attacker = event.getSource().getEntity() instanceof LivingEntity living ? living : null;
-            var bonusTicks = 0;
             var fireSeconds = 0F;
-            CrossNecklaceItem holyFireRelic = null;
-            ItemStack holyFireStack = ItemStack.EMPTY;
+            var entries = RelicStackingUtils.stacks(entity, ModItems.CROSS_NECKLACE.value(), "protection");
 
-            for (var stack : EntityUtils.findEquippedCurios(entity, ModItems.CROSS_NECKLACE.value())) {
-                if (!(stack.getItem() instanceof CrossNecklaceItem relic))
-                    continue;
+            for (var entry : entries) {
+                entry.addExperience("damage_taken", 1D);
 
-                var relicData = relic.getRelicData(entity, stack);
-                var ability = relicData.getAbilitiesData().getAbilityData("protection");
-
-                if (!ability.canPlayerUse(entity))
-                    continue;
-
-                relicData.getLevelingData().addExperience("protection", "damage_taken", 1D);
-
-                var invulnerabilitySeconds = Math.max(0D, ability.getStatData("invulnerability").getValue());
+                var invulnerabilitySeconds = Math.max(0D, entry.stat("invulnerability"));
                 var invulnerabilityTicks = Math.max(0, (int) MathUtils.round(invulnerabilitySeconds * 20D, 0));
 
-                bonusTicks = Math.max(bonusTicks, invulnerabilityTicks);
-
                 if (invulnerabilityTicks > 0)
-                    ability.getStatisticData().getMetricData("invulnerability_time").addValue(invulnerabilitySeconds);
+                    entry.addMetric("invulnerability_time", invulnerabilitySeconds);
 
-                if (attacker != null && attacker.isInvertedHealAndHarm() && ability.getRankModifierData("holy_fire").isEnabled()) {
-                    var value = (float) Math.max(0D, ability.getStatData("fire_duration").getValue());
-
-                    if (value > fireSeconds) {
-                        fireSeconds = value;
-                        holyFireRelic = relic;
-                        holyFireStack = stack;
-                    }
-                }
+                if (attacker != null && attacker.isInvertedHealAndHarm() && entry.rank("holy_fire"))
+                    fireSeconds += (float) Math.max(0D, entry.stat("fire_duration"));
             }
 
             if (attacker != null && fireSeconds > 0F) {
                 attacker.igniteForSeconds(fireSeconds);
 
-                if (holyFireRelic != null) {
-                    var relicData = holyFireRelic.getRelicData(entity, holyFireStack);
-                    var ability = relicData.getAbilitiesData().getAbilityData("protection");
+                for (var entry : entries.withRank("holy_fire")) {
+                    var seconds = Math.max(0D, entry.stat("fire_duration"));
 
-                    relicData.getLevelingData().addExperience("protection", "holy_fire_ignite", 1D);
-                    ability.getStatisticData().getMetricData("holy_fire_duration").addValue(fireSeconds);
+                    if (seconds <= 0D)
+                        continue;
+
+                    entry.addExperience("holy_fire_ignite", 1D);
+                    entry.addMetric("holy_fire_duration", seconds);
                 }
             }
         }
@@ -213,20 +196,8 @@ public class CrossNecklaceItem extends RAWearableRelicItem {
 
             var bonusTicks = 0;
 
-            for (var stack : EntityUtils.findEquippedCurios(entity, ModItems.CROSS_NECKLACE.value())) {
-                if (!(stack.getItem() instanceof CrossNecklaceItem relic))
-                    continue;
-
-                var ability = relic.getRelicData(entity, stack).getAbilitiesData().getAbilityData("protection");
-
-                if (!ability.canPlayerUse(entity))
-                    continue;
-
-                var invulnerabilitySeconds = Math.max(0D, ability.getStatData("invulnerability").getValue());
-                var invulnerabilityTicks = Math.max(0, (int) MathUtils.round(invulnerabilitySeconds * 20D, 0));
-
-                bonusTicks = Math.max(bonusTicks, invulnerabilityTicks);
-            }
+            for (var entry : RelicStackingUtils.stacks(entity, ModItems.CROSS_NECKLACE.value(), "protection"))
+                bonusTicks += Math.max(0, (int) MathUtils.round(Math.max(0D, entry.stat("invulnerability")) * 20D, 0));
 
             if (bonusTicks <= 0)
                 return;
@@ -244,43 +215,23 @@ public class CrossNecklaceItem extends RAWearableRelicItem {
                 return;
 
             var bonus = 0D;
-            CrossNecklaceItem smiteRelic = null;
-            ItemStack smiteStack = ItemStack.EMPTY;
+            var baseDamage = event.getAmount();
 
-            for (var stack : EntityUtils.findEquippedCurios(source, ModItems.CROSS_NECKLACE.value())) {
-                if (!(stack.getItem() instanceof CrossNecklaceItem relic))
-                    continue;
+            for (var entry : RelicStackingUtils.stacks(source, ModItems.CROSS_NECKLACE.value(), "protection").withRank("smite")) {
+                entry.addExperience("smite_hit", 1D);
 
-                var relicData = relic.getRelicData(source, stack);
-                var ability = relicData.getAbilitiesData().getAbilityData("protection");
+                var value = Math.max(0D, Math.min(1D, entry.stat("undead_damage")));
 
-                if (!ability.canPlayerUse(source) || !ability.getRankModifierData("smite").isEnabled())
-                    continue;
+                bonus += value;
 
-                relicData.getLevelingData().addExperience("protection", "smite_hit", 1D);
-
-                var value = Math.max(0D, Math.min(1D, ability.getStatData("undead_damage").getValue()));
-
-                if (value > bonus) {
-                    bonus = value;
-                    smiteRelic = relic;
-                    smiteStack = stack;
-                }
+                if (value > 0D)
+                    entry.addMetric("smite_bonus_damage", baseDamage * value);
             }
 
             if (bonus <= 0D)
                 return;
 
-            var baseDamage = event.getAmount();
-            var boostedDamage = (float) (baseDamage * (1D + bonus));
-            var additionalDamage = Math.max(0F, boostedDamage - baseDamage);
-
-            event.setAmount(boostedDamage);
-
-            if (smiteRelic != null && additionalDamage > 0F) {
-                var ability = smiteRelic.getRelicData(source, smiteStack).getAbilitiesData().getAbilityData("protection");
-                ability.getStatisticData().getMetricData("smite_bonus_damage").addValue(additionalDamage);
-            }
+            event.setAmount((float) (baseDamage * (1D + bonus)));
         }
     }
 }

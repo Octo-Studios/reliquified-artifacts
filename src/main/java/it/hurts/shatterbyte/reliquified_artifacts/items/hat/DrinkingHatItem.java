@@ -5,6 +5,8 @@ import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModAttributes;
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
+import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -29,7 +31,9 @@ import net.neoforged.neoforge.event.entity.living.LivingEntityUseItemEvent;
 import org.jetbrains.annotations.Nullable;
 import top.theillusivec4.curios.api.SlotContext;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -124,20 +128,20 @@ public class DrinkingHatItem extends RAWearableRelicItem {
         if (!(slotContext.entity() instanceof Player player) || newStack.getItem() == stack.getItem())
             return;
 
-        EntityUtils.removeAttribute(player, stack, ModAttributes.DRINKING_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+        EntityUtils.removeAttribute(slotContext, stack, ModAttributes.DRINKING_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
     }
 
     @EventBusSubscriber
     public static class HatEvents {
         private static final Map<UUID, Long> DRINK_START_TICKS = new HashMap<>();
 
-        private static ItemStack getEquippedDrinkingHat(Player player) {
-            var stack = EntityUtils.findEquippedCurio(player, ModItems.PLASTIC_DRINKING_HAT.value());
+        private static List<RelicStacks.Entry> getEquippedDrinkingHats(Player player) {
+            var entries = new ArrayList<RelicStacks.Entry>();
 
-            if (stack.isEmpty())
-                stack = EntityUtils.findEquippedCurio(player, ModItems.NOVELTY_DRINKING_HAT.value());
+            RelicStackingUtils.stacks(player, ModItems.PLASTIC_DRINKING_HAT.value(), "drinking").forEach(entries::add);
+            RelicStackingUtils.stacks(player, ModItems.NOVELTY_DRINKING_HAT.value(), "drinking").forEach(entries::add);
 
-            return stack;
+            return entries;
         }
 
         @SubscribeEvent
@@ -145,14 +149,7 @@ public class DrinkingHatItem extends RAWearableRelicItem {
             if (!(event.getEntity() instanceof Player player) || player.level().isClientSide() || event.getItem().getUseAnimation() != UseAnim.DRINK)
                 return;
 
-            var stack = getEquippedDrinkingHat(player);
-
-            if (!(stack.getItem() instanceof DrinkingHatItem relic))
-                return;
-
-            var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("drinking");
-
-            if (!ability.canPlayerUse(player))
+            if (getEquippedDrinkingHats(player).isEmpty())
                 return;
 
             DRINK_START_TICKS.put(player.getUUID(), player.level().getGameTime());
@@ -174,16 +171,13 @@ public class DrinkingHatItem extends RAWearableRelicItem {
             if (startTick == null && event.getItem().getUseAnimation() != UseAnim.DRINK)
                 return;
 
-            var stack = getEquippedDrinkingHat(player);
+            for (var entry : getEquippedDrinkingHats(player))
+                applyDrinking(player, entry, startTick);
+        }
 
-            if (!(stack.getItem() instanceof DrinkingHatItem relic))
-                return;
-
-            var relicData = relic.getRelicData(player, stack);
-            var ability = relicData.getAbilitiesData().getAbilityData("drinking");
-
-            if (!ability.canPlayerUse(player))
-                return;
+        private static void applyDrinking(Player player, RelicStacks.Entry entry, Long startTick) {
+            var ability = entry.ability();
+            var relicData = entry.relicData();
 
             ability.getStatisticData().getMetricData("consumed_items").addValue(1D);
             relicData.getLevelingData().addExperience("drinking", "consume", 1D);
