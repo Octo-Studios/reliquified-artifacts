@@ -6,7 +6,6 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
-import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -15,9 +14,13 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStacking;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Mob;
@@ -44,16 +47,23 @@ public class KittySlippersItem extends RAWearableRelicItem {
                                 .rankModifier(1, "crouch_speed")
                                 .rankModifier(3, "soft_landing")
                                 .stat(AbilityStatTemplate.builder("radius")
+                                        .stacking(StatStackingType.BEST)
                                         .initialValue(8D, 16D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 32.016D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("crouch_speed_bonus")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("crouch_speed").isEnabled())
+                                                .build())
                                         .initialValue(0.15D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.00048D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("fall_damage_reduction")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("soft_landing").isEnabled())
+                                                .build())
                                         .initialValue(0.35D, 0.5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.0005D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
@@ -72,11 +82,15 @@ public class KittySlippersItem extends RAWearableRelicItem {
                         .ability(AbilityTemplate.builder("nine_lives")
                                 .rankModifier(5, "evasion")
                                 .stat(AbilityStatTemplate.builder("survival_chance")
+                                        .stacking(StatStackingType.BEST)
                                         .initialValue(0.025D, 0.1D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.50005D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("evasion_chance")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("evasion").isEnabled())
+                                                .build())
                                         .initialValue(0.1D, 0.25D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.50025D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
@@ -112,14 +126,14 @@ public class KittySlippersItem extends RAWearableRelicItem {
         var aura = this.getRelicData(player, stack).getAbilitiesData().getAbilityData("feline_aura");
 
         if (aura.canPlayerUse(player) && player.tickCount % 10 == 0) {
-            var radius = Math.max(0D, aura.getStatData("radius").getValue());
+            var radii = aura.getStatData("radius").getStacking().entries();
 
-            if (radius > 0D)
-                applyFelineAura(player, radius);
+            if (!radii.isEmpty() && radii.getFirst().stack() == stack && radii.getFirst().value() > 0D)
+                applyFelineAura(player, radii.getFirst().value());
         }
 
         if (aura.canPlayerUse(player) && aura.getRankModifierData("crouch_speed").isEnabled()) {
-            var bonus = Math.max(0D, aura.getStatData("crouch_speed_bonus").getValue());
+            var bonus = Math.max(0D, aura.getStatData("crouch_speed_bonus").getStackedValue());
 
             if (bonus > 0D)
                 EntityUtils.resetAttribute(slotContext, stack, Attributes.SNEAKING_SPEED, (float) (bonus * 0.3D), AttributeModifier.Operation.ADD_VALUE);
@@ -192,20 +206,10 @@ public class KittySlippersItem extends RAWearableRelicItem {
             if (!player.isAlive() || player.isSpectator())
                 continue;
 
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.KITTY_SLIPPERS.value())) {
-                if (!(stack.getItem() instanceof KittySlippersItem relic))
-                    continue;
+            var radius = RelicStacks.lookup(player, ModItems.KITTY_SLIPPERS.value(), "feline_aura").stacking("radius").total().orElse(0D);
 
-                var aura = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("feline_aura");
-
-                if (!aura.canPlayerUse(player))
-                    continue;
-
-                var radius = Math.max(0D, aura.getStatData("radius").getValue());
-
-                if (radius > 0D && creeper.distanceToSqr(player) <= radius * radius)
-                    return true;
-            }
+            if (radius > 0D && creeper.distanceToSqr(player) <= radius * radius)
+                return true;
         }
 
         return false;
@@ -246,60 +250,37 @@ public class KittySlippersItem extends RAWearableRelicItem {
                 return;
 
             var originalAmount = event.getAmount();
-            var dodged = (RelicStacks.Entry) null;
-            var fallReduction = 0D;
-            var fallContributions = new java.util.LinkedHashMap<RelicStacks.Entry, Double>();
-            var isFallDamage = event.getSource().is(DamageTypes.FALL);
+            var ready = RelicStacks.forStat(player, ModItems.KITTY_SLIPPERS.value(), "nine_lives", "evasion_chance")
+                    .filter(entry -> ((KittySlippersItem) entry.relic()).isDodgeReady(entry.stack()));
+            var dodge = StatStacking.fromParticipants(ready, "evasion_chance");
 
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.KITTY_SLIPPERS.value())) {
-                if (!(stack.getItem() instanceof KittySlippersItem relic))
-                    continue;
+            for (var entry : ready)
+                ((KittySlippersItem) entry.relic()).setDodgeReady(entry.stack(), false);
 
-                var abilities = relic.getRelicData(player, stack).getAbilitiesData();
-                var nineLives = abilities.getAbilityData("nine_lives");
-                var aura = abilities.getAbilityData("feline_aura");
+            if (!dodge.entries().isEmpty() && player.getRandom().nextDouble() < dodge.total().orElse(0D)) {
+                var dodgeEntry = dodge.entries().getFirst().source();
 
-                if (!nineLives.canPlayerUse(player)) {
-                    relic.setDodgeReady(stack, false);
-                } else if (nineLives.getRankModifierData("evasion").isEnabled() && relic.isDodgeReady(stack)) {
-                    relic.setDodgeReady(stack, false);
-
-                    var value = Math.max(0D, Math.min(1D, nineLives.getStatData("evasion_chance").getValue()));
-
-                    if (dodged == null && value > 0D && player.getRandom().nextDouble() <= value)
-                        dodged = new RelicStacks.Entry(player, stack, relic, nineLives);
-                }
-
-                if (isFallDamage && aura.canPlayerUse(player) && aura.getRankModifierData("soft_landing").isEnabled()) {
-                    var value = Math.max(0D, Math.min(1D, aura.getStatData("fall_damage_reduction").getValue()));
-
-                    if (value > 0D) {
-                        fallReduction += value;
-                        fallContributions.put(new RelicStacks.Entry(player, stack, relic, aura), value);
-                    }
-                }
-            }
-
-            if (dodged != null) {
                 event.setAmount(0F);
                 event.setCanceled(true);
 
-                dodged.addExperience("evasion_miss", 1D);
-                dodged.addMetric("evasion_misses", 1D);
+                dodgeEntry.addExperience("evasion_miss", 1D);
+                dodgeEntry.addMetric("evasion_misses", 1D);
 
                 return;
             }
 
-            if (isFallDamage && fallReduction > 0D) {
-                var newAmount = (float) (originalAmount * (1D - Math.min(1D, fallReduction)));
+            if (!event.getSource().is(DamageTypes.FALL))
+                return;
+
+            var fall = RelicStacks.lookup(player, ModItems.KITTY_SLIPPERS.value(), "feline_aura").stacking("fall_damage_reduction");
+            var reduction = Math.clamp(fall.total().orElse(0D), 0D, 1D);
+
+            if (reduction > 0D) {
+                var newAmount = (float) (originalAmount * (1D - reduction));
+
                 event.setAmount(newAmount);
 
-                var reduced = Math.max(0F, originalAmount - newAmount);
-
-                if (reduced > 0F) {
-                    for (var contribution : fallContributions.entrySet())
-                        contribution.getKey().addMetric("fall_damage_reduced", reduced * contribution.getValue() / fallReduction);
-                }
+                fall.entries().getFirst().source().addMetric("fall_damage_reduced", originalAmount - newAmount);
             }
         }
 
@@ -315,28 +296,12 @@ public class KittySlippersItem extends RAWearableRelicItem {
             if (event.getNewDamage() < lethalThreshold)
                 return;
 
-            var survived = (RelicStacks.Entry) null;
+            var survival = RelicStacks.lookup(player, ModItems.KITTY_SLIPPERS.value(), "nine_lives").stacking("survival_chance");
 
-            for (var stack : EntityUtils.findEquippedCurios(entity, ModItems.KITTY_SLIPPERS.value())) {
-                if (!(stack.getItem() instanceof KittySlippersItem relic))
-                    continue;
-
-                var ability = relic.getRelicData(entity, stack).getAbilitiesData().getAbilityData("nine_lives");
-
-                if (!ability.canPlayerUse(entity)) {
-                    relic.setDodgeReady(stack, false);
-                    continue;
-                }
-
-                var value = Math.max(0D, Math.min(1D, ability.getStatData("survival_chance").getValue()));
-
-                if (survived == null && value > 0D && entity.getRandom().nextDouble() <= value)
-                    survived = new RelicStacks.Entry(player, stack, relic, ability);
-            }
-
-            if (survived == null)
+            if (survival.entries().isEmpty() || entity.getRandom().nextDouble() >= survival.total().orElse(0D))
                 return;
 
+            var survived = survival.entries().getFirst().source();
             var originalDamage = event.getNewDamage();
             var safeDamage = Math.max(0F, lethalThreshold - 1F);
             var newDamage = Math.min(originalDamage, safeDamage);

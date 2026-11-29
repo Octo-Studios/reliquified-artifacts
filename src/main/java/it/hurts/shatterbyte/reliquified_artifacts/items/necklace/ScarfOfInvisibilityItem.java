@@ -1,5 +1,6 @@
 package it.hurts.shatterbyte.reliquified_artifacts.items.necklace;
 
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModItems;
@@ -14,10 +15,11 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsMobEffects;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.LivingEntity;
@@ -45,26 +47,37 @@ public class ScarfOfInvisibilityItem extends RAWearableRelicItem {
                                 .rankModifier(3, "stun")
                                 .rankModifier(5, "regeneration")
                                 .stat(AbilityStatTemplate.builder("delay")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(10D, 15D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 7.4925D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("cooldown")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(25D, 30D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 5.955D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("damage")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("strike").isEnabled())
+                                                .build())
                                         .initialValue(0.25D, 0.5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 2.50025D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("stun")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("stun").isEnabled())
+                                                .build())
                                         .initialValue(1D, 3D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 4.995D)
                                         .formatValue(value -> MathUtils.round(value, 2))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("regeneration")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("regeneration").isEnabled())
+                                                .build())
                                         .initialValue(0.1D, 0.25D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.99988D)
                                         .formatValue(value -> MathUtils.round(value, 2))
@@ -119,7 +132,7 @@ public class ScarfOfInvisibilityItem extends RAWearableRelicItem {
 
         if (!ability.canPlayerUse(entity)) {
             if (isInvisibilityActive(stack)) {
-                entity.removeEffect(RelicsMobEffects.VANISHING);
+                removeInvisibility(entity, stack);
                 onInvisibilityExit(entity, stack);
             }
 
@@ -148,7 +161,7 @@ public class ScarfOfInvisibilityItem extends RAWearableRelicItem {
                 ability.getStatisticData().getMetricData("duration").addValue(1D);
 
             if (ability.getRankModifierData("regeneration").isEnabled() && entity.tickCount % 20 == 0) {
-                var heal = (float) Math.max(0D, ability.getStatData("regeneration").getValue());
+                var heal = (float) Math.max(0D, ability.getStatData("regeneration").getStackedValue());
 
                 if (heal > 0F) {
                     var beforeHealth = entity.getHealth();
@@ -199,7 +212,7 @@ public class ScarfOfInvisibilityItem extends RAWearableRelicItem {
         var entity = slotContext.entity();
 
         if (!entity.level().isClientSide() && isInvisibilityActive(stack)) {
-            entity.removeEffect(RelicsMobEffects.VANISHING);
+            removeInvisibility(entity, stack);
             onInvisibilityExit(entity, stack);
         }
 
@@ -208,6 +221,11 @@ public class ScarfOfInvisibilityItem extends RAWearableRelicItem {
         setInvisibilityCooldown(stack, 0);
         setNeedsOutOfSight(stack, false);
         setStrikeTicks(stack, 0);
+    }
+
+    private void removeInvisibility(LivingEntity entity, ItemStack stack) {
+        if (RelicStacks.of(entity, this, "invisibility").filter(entry -> entry.stack() != stack && isInvisibilityActive(entry.stack())).isEmpty())
+            entity.removeEffect(RelicsMobEffects.VANISHING);
     }
 
     private void onInvisibilityEnter(LivingEntity entity, ItemStack stack) {
@@ -241,7 +259,9 @@ public class ScarfOfInvisibilityItem extends RAWearableRelicItem {
     }
 
     private int getConfiguredCooldownTicks(LivingEntity entity, ItemStack stack) {
-        return getDelayTicks(entity, stack);
+        var ability = this.getRelicData(entity, stack).getAbilitiesData().getAbilityData("invisibility");
+
+        return Math.max(0, (int) Math.round(ability.getStatData("cooldown").getValue() * 20D));
     }
 
     private static boolean isStandingStill(LivingEntity entity) {
@@ -326,12 +346,10 @@ public class ScarfOfInvisibilityItem extends RAWearableRelicItem {
             if (entity.getCommandSenderWorld().isClientSide())
                 return;
 
-            for (var stack : EntityUtils.findEquippedCurios(entity, ModItems.SCARF_OF_INVISIBILITY.value())) {
-                var relic = (ScarfOfInvisibilityItem) stack.getItem();
-                var ability = relic.getRelicData(entity, stack).getAbilitiesData().getAbilityData("invisibility");
-
-                if (!ability.canPlayerUse(entity))
-                    continue;
+            for (var entry : RelicStacks.of(entity, ModItems.SCARF_OF_INVISIBILITY.value(), "invisibility")) {
+                var stack = entry.stack();
+                var relic = (ScarfOfInvisibilityItem) entry.relic();
+                var ability = entry.ability();
 
                 if (!relic.isInvisibilityActive(stack)) {
                     relic.setStationaryTicks(stack, 0);
@@ -365,42 +383,46 @@ public class ScarfOfInvisibilityItem extends RAWearableRelicItem {
             if (!(event.getSource().getEntity() instanceof LivingEntity entity) || entity.level().isClientSide() || event.getEntity() == entity)
                 return;
 
-            for (var stack : EntityUtils.findEquippedCurios(entity, ModItems.SCARF_OF_INVISIBILITY.value())) {
-                if (!(stack.getItem() instanceof ScarfOfInvisibilityItem relic))
-                    continue;
+            var baseDamage = event.getAmount();
+            var totalBonus = 0D;
+            var totalStunTicks = 0;
 
-                var ability = relic.getRelicData(entity, stack).getAbilitiesData().getAbilityData("invisibility");
+            for (var entry : RelicStacks.of(entity, ModItems.SCARF_OF_INVISIBILITY.value(), "invisibility")) {
+                var stack = entry.stack();
+                var relic = (ScarfOfInvisibilityItem) entry.relic();
+                var ability = entry.ability();
 
-                if (!ability.canPlayerUse(entity) || relic.getStrikeTicks(stack) <= 0)
+                if (relic.getStrikeTicks(stack) <= 0)
                     continue;
 
                 if (ability.getRankModifierData("strike").isEnabled()) {
-                    var bonus = Math.max(0D, ability.getStatData("damage").getValue());
+                    var bonus = Math.max(0D, ability.getStatData("damage").getStackedValue());
 
                     if (bonus > 0D) {
-                        var baseDamage = event.getAmount();
-                        var boostedDamage = (float) (baseDamage * (1D + bonus));
-                        var additionalDamage = Math.max(0F, boostedDamage - baseDamage);
+                        totalBonus += bonus;
 
-                        event.setAmount(boostedDamage);
-
-                        if (additionalDamage > 0F)
-                            ability.getStatisticData().getMetricData("bonus_damage").addValue(additionalDamage);
+                        ability.getStatisticData().getMetricData("bonus_damage").addValue(baseDamage * bonus);
                     }
                 }
 
-                if (ability.getRankModifierData("stun").isEnabled() && event.getEntity() instanceof LivingEntity target) {
-                    var stunSeconds = Math.max(0D, ability.getStatData("stun").getValue());
+                if (ability.getRankModifierData("stun").isEnabled()) {
+                    var stunSeconds = Math.max(0D, ability.getStatData("stun").getStackedValue());
                     var stunTicks = Math.max(0, (int) Math.round(stunSeconds * 20D));
 
                     if (stunTicks > 0) {
-                        target.addEffect(new MobEffectInstance(RelicsMobEffects.STUN, stunTicks, 0, false, true));
+                        totalStunTicks += stunTicks;
                         ability.getStatisticData().getMetricData("stun_time").addValue(stunTicks / 20D);
                     }
                 }
 
                 relic.setStrikeTicks(stack, 0);
             }
+
+            if (totalBonus > 0D)
+                event.setAmount((float) (baseDamage * (1D + totalBonus)));
+
+            if (totalStunTicks > 0)
+                event.getEntity().addEffect(new MobEffectInstance(RelicsMobEffects.STUN, totalStunTicks, 0, false, true));
         }
 
         @SubscribeEvent

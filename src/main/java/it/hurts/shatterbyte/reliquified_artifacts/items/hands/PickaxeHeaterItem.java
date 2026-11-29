@@ -6,8 +6,6 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
-import it.hurts.sskirillss.relics.utils.RelicStacks;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -16,9 +14,12 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -34,6 +35,7 @@ import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.level.BlockDropsEvent;
 import top.theillusivec4.curios.api.SlotContext;
 
+
 public class PickaxeHeaterItem extends RAWearableRelicItem {
     @Override
     public RelicTemplate constructDefaultRelicTemplate() {
@@ -44,26 +46,40 @@ public class PickaxeHeaterItem extends RAWearableRelicItem {
                                 .rankModifier(3, "overheat")
                                 .rankModifier(5, "molten_luck")
                                 .stat(AbilityStatTemplate.builder("smelt_chance")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(0.15D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.00048D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("ignite_duration")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("blazing_strike").isEnabled())
+                                                .build())
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 30.0075D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("stack_bonus")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("overheat").isEnabled())
+                                                .build())
                                         .initialValue(0.01D, 0.05D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.10005D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("fortune_chance")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("molten_luck").isEnabled())
+                                                .build())
                                         .initialValue(0.05D, 0.1D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.25015D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("fortune_max_casts")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("molten_luck").isEnabled())
+                                                .build())
+                                        .rounding(Math::round)
                                         .initialValue(1D, 3D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 6.003D)
                                         .formatValue(value -> (int) MathUtils.round(value, 0))
@@ -246,13 +262,14 @@ public class PickaxeHeaterItem extends RAWearableRelicItem {
                 }
             }
 
-            var successes = new java.util.ArrayList<RelicStacks.Entry>();
+            var source = (RelicStacks.Entry) null;
 
-            for (var entry : RelicStackingUtils.stacks(player, ModItems.PICKAXE_HEATER.value(), "heating")) {
+            for (var entry : RelicStacks.of(player, ModItems.PICKAXE_HEATER.value(), "heating")) {
                 var relic = (PickaxeHeaterItem) entry.relic();
                 var relicStack = entry.stack();
                 var pendingSmeltResult = relic.getPendingSmeltResult(relicStack);
-                boolean success;
+
+                var success = false;
 
                 if (pendingSmeltResult >= 0) {
                     success = pendingSmeltResult == 1;
@@ -278,14 +295,14 @@ public class PickaxeHeaterItem extends RAWearableRelicItem {
                         relic.setSmeltPityStacks(relicStack, 0);
                 }
 
-                if (success)
-                    successes.add(entry);
+                if (success && source == null)
+                    source = entry;
             }
 
-            if (successes.isEmpty())
+            if (source == null)
                 return;
 
-            var relic = (PickaxeHeaterItem) successes.getFirst().relic();
+            var relic = (PickaxeHeaterItem) source.relic();
             var smeltedBlock = false;
 
             for (var dropEntity : event.getDrops()) {
@@ -301,10 +318,8 @@ public class PickaxeHeaterItem extends RAWearableRelicItem {
             if (!smeltedBlock)
                 return;
 
-            for (var entry : successes) {
-                entry.addExperience("smelted_block", 1D);
-                entry.addMetric("smelted_blocks", 1D);
-            }
+            source.addExperience("smelted_block", 1D);
+            source.addMetric("smelted_blocks", 1D);
         }
 
         @SubscribeEvent
@@ -318,14 +333,8 @@ public class PickaxeHeaterItem extends RAWearableRelicItem {
             if (player.getAttackStrengthScale(0.5F) < 1F)
                 return;
 
-            var igniteDuration = 0D;
-            var ignitions = RelicStackingUtils.stacks(player, ModItems.PICKAXE_HEATER.value(), "heating").withRank("blazing_strike");
-
-            for (var entry : ignitions) {
-                var localDuration = Math.max(0D, entry.stat("ignite_duration"));
-
-                igniteDuration += localDuration;
-            }
+            var ignitions = RelicStacks.lookup(player, ModItems.PICKAXE_HEATER.value(), "heating").stacking("ignite_duration");
+            var igniteDuration = ignitions.total().orElse(0D);
 
             if (igniteDuration <= 0D)
                 return;
@@ -338,10 +347,10 @@ public class PickaxeHeaterItem extends RAWearableRelicItem {
             if (wasOnFire || !target.isOnFire())
                 return;
 
-            for (var entry : ignitions) {
-                entry.addExperience("blazing_ignite", 1D);
-                entry.addMetric("blazing_ignites", 1D);
-            }
+            var source = ignitions.entries().getFirst().source();
+
+            source.addExperience("blazing_ignite", 1D);
+            source.addMetric("blazing_ignites", 1D);
         }
     }
 }

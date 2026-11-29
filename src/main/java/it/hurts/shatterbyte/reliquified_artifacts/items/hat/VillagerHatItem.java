@@ -1,12 +1,11 @@
 package it.hurts.shatterbyte.reliquified_artifacts.items.hat;
 
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
-import it.hurts.sskirillss.relics.utils.RelicStacks;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -15,7 +14,9 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.world.entity.LivingEntity;
@@ -38,16 +39,23 @@ public class VillagerHatItem extends RAWearableRelicItem {
                                 .rankModifier(3, "preserve")
                                 .rankModifier(5, "multicast")
                                 .stat(AbilityStatTemplate.builder("discount")
+                                        .stacking(StatStackingType.SEQUENTIAL)
                                         .initialValue(0.1D, 0.25D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.74963D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("multicast")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("multicast").isEnabled())
+                                                .build())
                                         .initialValue(1D, 3D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.0035D)
                                         .formatValue(value -> (int) MathUtils.round(value, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("preserve_chance")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.SEQUENTIAL)
+                                                .condition(ability -> ability.getRankModifierData("preserve").isEnabled())
+                                                .build())
                                         .initialValue(0.1D, 0.25D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.50025D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
@@ -76,16 +84,25 @@ public class VillagerHatItem extends RAWearableRelicItem {
                                 .requiredLevel(5)
                                 .rankModifier(1, "protection")
                                 .stat(AbilityStatTemplate.builder("damage_reduction_per_golem")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("protection").isEnabled())
+                                                .build())
                                         .initialValue(0.05D, 0.15D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.24975D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("radius")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("protection").isEnabled())
+                                                .build())
                                         .initialValue(5D, 10D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 50.005D)
                                         .formatValue(value -> (int) MathUtils.round(value, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("max_damage_reduction")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("protection").isEnabled())
+                                                .build())
                                         .initialValue(0.15D, 0.25D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.74963D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
@@ -143,7 +160,7 @@ public class VillagerHatItem extends RAWearableRelicItem {
             if (!(event.getEntity() instanceof IronGolem golem) || golem.level().isClientSide() || !(event.getNewAboutToBeSetTarget() instanceof Player player))
                 return;
 
-            if (RelicStackingUtils.stacks(player, ModItems.VILLAGER_HAT.value(), "golem_guard").isEmpty())
+            if (RelicStacks.of(player, ModItems.VILLAGER_HAT.value(), "golem_guard").isEmpty())
                 return;
 
             event.setNewAboutToBeSetTarget(null);
@@ -154,45 +171,26 @@ public class VillagerHatItem extends RAWearableRelicItem {
             if (!(event.getEntity() instanceof Player player) || player.level().isClientSide())
                 return;
 
-            var entries = RelicStackingUtils.stacks(player, ModItems.VILLAGER_HAT.value(), "golem_guard");
+            var lookup = RelicStacks.lookup(player, ModItems.VILLAGER_HAT.value(), "golem_guard");
 
-            if (entries.isEmpty())
+            if (lookup.active(ability -> true).isEmpty())
                 return;
 
-            var contributions = new java.util.LinkedHashMap<RelicStacks.Entry, Double>();
-            var totalReduction = 0D;
+            var best = lookup.forStat("damage_reduction_per_golem").best(entry -> entry.stat("damage_reduction_per_golem"));
 
-            for (var entry : entries.withRank("protection")) {
-                var reductionPerGolem = Math.max(0D, Math.min(1D, entry.stat("damage_reduction_per_golem")));
-                var radius = Math.max(0D, entry.stat("radius"));
-                var maxReduction = Math.max(0D, Math.min(1D, entry.stat("max_damage_reduction")));
-
-                if (reductionPerGolem <= 0D || radius <= 0D || maxReduction <= 0D)
-                    continue;
-
-                var golems = player.level().getEntitiesOfClass(IronGolem.class, player.getBoundingBox().inflate(radius), golem -> golem.isAlive()).size();
-                var reduction = Math.min(maxReduction, reductionPerGolem * golems);
-
-                if (reduction <= 0D)
-                    continue;
-
-                contributions.put(entry, reduction);
-                totalReduction += reduction;
-            }
-
-            if (totalReduction > 0D) {
+            if (best != null) {
+                var radius = lookup.stacking("radius").total().orElse(0D);
+                var limit = lookup.stacking("max_damage_reduction").total().orElse(0D);
+                var golems = player.level().getEntitiesOfClass(IronGolem.class, player.getBoundingBox().inflate(radius), IronGolem::isAlive).size();
                 var previous = event.getAmount();
-                var reduced = (float) Math.max(0D, previous * (1D - Math.min(1D, totalReduction)));
-
-                event.setAmount(reduced);
-
-                var prevented = Math.max(0F, previous - reduced);
+                var reduced = (float) (previous * (1D - Math.min(1D, Math.min(limit, best.value() * golems))));
+                var prevented = previous - reduced;
 
                 if (prevented > 0F) {
-                    for (var contribution : contributions.entrySet()) {
-                        contribution.getKey().addMetric("golem_damage_reduced", prevented * contribution.getValue() / totalReduction);
-                        contribution.getKey().addExperience("protection_trigger", 1D);
-                    }
+                    event.setAmount(reduced);
+
+                    best.entry().addMetric("golem_damage_reduced", prevented);
+                    best.entry().addExperience("protection_trigger", 1D);
                 }
             }
 
@@ -210,7 +208,7 @@ public class VillagerHatItem extends RAWearableRelicItem {
             if (player == null || player.level().isClientSide())
                 return;
 
-            var entries = RelicStackingUtils.stacks(player, ModItems.VILLAGER_HAT.value(), "trade_surge");
+            var entries = RelicStacks.of(player, ModItems.VILLAGER_HAT.value(), "trade_surge");
 
             for (var entry : entries) {
                 entry.addMetric("trades_done", 1D);

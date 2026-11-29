@@ -1,5 +1,6 @@
 package it.hurts.shatterbyte.reliquified_artifacts.items.feet;
 
+import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModItems;
@@ -13,7 +14,9 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.RelicStacks;
@@ -40,16 +43,23 @@ public class FlippersItem extends RAWearableRelicItem {
                                 .rankModifier(3, "breathing")
                                 .rankModifier(5, "evasion")
                                 .stat(AbilityStatTemplate.builder("speed")
+                                        .stacking(StatStackingType.ADDITIVE)
                                         .initialValue(0.5D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.00048D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("air_loss_reduction")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("breathing").isEnabled())
+                                                .build())
                                         .initialValue(0.15D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.49945D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("evasion")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("evasion").isEnabled())
+                                                .build())
                                         .initialValue(0.05D, 0.1D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.50005D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 1))
@@ -95,12 +105,12 @@ public class FlippersItem extends RAWearableRelicItem {
         }
 
         var inWater = player.isInWaterOrBubble();
-        var speedBonus = Math.max(0D, ability.getStatData("speed").getValue());
+        var speedBonus = Math.max(0D, ability.getStatData("speed").getStackedValue());
 
         if (speedBonus <= 0D)
             EntityUtils.removeAttribute(slotContext, stack, NeoForgeMod.SWIM_SPEED, AttributeModifier.Operation.ADD_VALUE);
         else
-            EntityUtils.applyAttribute(slotContext, stack, NeoForgeMod.SWIM_SPEED, (float) speedBonus, AttributeModifier.Operation.ADD_VALUE);
+            EntityUtils.resetAttribute(slotContext, stack, NeoForgeMod.SWIM_SPEED, (float) speedBonus, AttributeModifier.Operation.ADD_VALUE);
 
         if (inWater && ability.getRankModifierData("buoyancy").isEnabled())
             EntityUtils.resetAttribute(slotContext, stack, Attributes.GRAVITY, -1F, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
@@ -110,7 +120,12 @@ public class FlippersItem extends RAWearableRelicItem {
         if (!inWater || !ability.getRankModifierData("breathing").isEnabled() || !player.isEyeInFluid(FluidTags.WATER) || player.getAirSupply() >= player.getMaxAirSupply())
             return;
 
-        var reduction = Math.max(0D, Math.min(1D, ability.getStatData("air_loss_reduction").getValue()));
+        var reductions = ability.getStatData("air_loss_reduction").getStacking().entries();
+
+        if (reductions.isEmpty() || reductions.getFirst().stack() != stack)
+            return;
+
+        var reduction = Math.clamp(reductions.getFirst().value(), 0D, 1D);
 
         if (reduction > 0D && player.getRandom().nextDouble() <= reduction)
             player.setAirSupply(Math.min(player.getMaxAirSupply(), player.getAirSupply() + 1));
@@ -144,31 +159,29 @@ public class FlippersItem extends RAWearableRelicItem {
                 if (player.getKnownMovement().lengthSqr() <= 1.0E-6D)
                     continue;
 
-                for (var stack : EntityUtils.findEquippedCurios(player, ModItems.FLIPPERS.value())) {
-                    if (!(stack.getItem() instanceof FlippersItem relic))
-                        continue;
+                var entries = RelicStacks.lookup(player, ModItems.FLIPPERS.value(), "swim").stacking("speed").entries();
 
-                    var relicData = relic.getRelicData(player, stack);
-                    var ability = relicData.getAbilitiesData().getAbilityData("swim");
+                if (entries.isEmpty())
+                    continue;
 
-                    if (!ability.canPlayerUse(player))
-                        continue;
+                var source = entries.getFirst().source();
+                var relicData = source.relicData();
+                var ability = source.ability();
 
-                    if (player.tickCount % 20 == 0)
-                        ability.getStatisticData().getMetricData("swimming_time").addValue(1D);
+                if (player.tickCount % 20 == 0)
+                    ability.getStatisticData().getMetricData("swimming_time").addValue(1D);
 
-                    var data = player.getPersistentData();
-                    var swimmingTicks = Math.max(0, data.getInt("reliquified_artifacts_flippers_swimming_ticks")) + 1;
+                var swimmingTicks = source.stack().getOrDefault(RADataComponent.TIME, 0) + 1;
 
-                    if (swimmingTicks >= 100) {
-                        var experience = swimmingTicks / 100;
+                if (swimmingTicks >= 100) {
+                    var experience = swimmingTicks / 100;
 
-                        relicData.getLevelingData().addExperience("swim", "swimming_time", experience);
-                        swimmingTicks %= 100;
-                    }
+                    relicData.getLevelingData().addExperience("swim", "swimming_time", experience);
 
-                    data.putInt("reliquified_artifacts_flippers_swimming_ticks", swimmingTicks);
+                    swimmingTicks %= 100;
                 }
+
+                source.stack().set(RADataComponent.TIME, swimmingTicks);
             }
         }
 
@@ -177,37 +190,19 @@ public class FlippersItem extends RAWearableRelicItem {
             if (!(event.getEntity() instanceof Player player) || player.level().isClientSide() || event.getAmount() <= 0F || !player.isInWaterOrBubble())
                 return;
 
-            var missChance = 0D;
-            var evasionEntries = new java.util.ArrayList<RelicStacks.Entry>();
+            var entries = RelicStacks.lookup(player, ModItems.FLIPPERS.value(), "swim").stacking("evasion").entries();
 
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.FLIPPERS.value())) {
-                if (!(stack.getItem() instanceof FlippersItem relic))
-                    continue;
-
-                var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("swim");
-
-                if (!ability.canPlayerUse(player) || !ability.getRankModifierData("evasion").isEnabled())
-                    continue;
-
-                var chance = Math.max(0D, Math.min(1D, ability.getStatData("evasion").getValue()));
-
-                if (chance > 0D) {
-                    missChance += chance;
-                    evasionEntries.add(new RelicStacks.Entry(player, stack, relic, ability));
-                }
-            }
-
-            if (missChance <= 0D || player.getRandom().nextDouble() > Math.min(1D, missChance))
+            if (entries.isEmpty() || player.getRandom().nextDouble() >= entries.getFirst().value())
                 return;
 
+            var evasionEntry = entries.getFirst().source();
             var dodgedDamage = event.getAmount();
+
             event.setCanceled(true);
 
-            for (var entry : evasionEntries) {
-                entry.addExperience("evasion_miss", 1D);
-                entry.addMetric("evasion_misses", 1D);
-                entry.addMetric("evasion_damage_dodged", dodgedDamage);
-            }
+            evasionEntry.addExperience("evasion_miss", 1D);
+            evasionEntry.addMetric("evasion_misses", 1D);
+            evasionEntry.addMetric("evasion_damage_dodged", dodgedDamage);
         }
     }
 }

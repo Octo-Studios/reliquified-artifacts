@@ -7,7 +7,6 @@ import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
 import it.hurts.sskirillss.relics.utils.RelicStacks;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -16,7 +15,9 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
@@ -33,6 +34,7 @@ import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import top.theillusivec4.curios.api.SlotContext;
 
+
 public class PanicNecklaceItem extends RAWearableRelicItem {
     private static final double SMOOTH_FACTOR = 0.12D;
     private static final double EPSILON = 0.0005D;
@@ -46,31 +48,43 @@ public class PanicNecklaceItem extends RAWearableRelicItem {
                                 .rankModifier(3, "healing")
                                 .rankModifier(5, "frenzy")
                                 .stat(AbilityStatTemplate.builder("movement")
+                                        .stacking(StatStackingType.ADDITIVE)
                                         .initialValue(0.01D, 0.025D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.09999D)
                                         .formatValue(value -> MathUtils.round(value * 100D, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("radius")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(4D, 8D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 31.996D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("max_movement")
+                                        .stacking(StatStackingType.ADDITIVE)
                                         .initialValue(0.15D, 0.25D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.99988D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("heal")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("healing").isEnabled())
+                                                .build())
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.005D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("resistance")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("resistance").isEnabled())
+                                                .build())
                                         .initialValue(0.1D, 0.25D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.74963D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("attack_speed")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.MULTIPLICATIVE)
+                                                .condition(ability -> ability.getRankModifierData("frenzy").isEnabled())
+                                                .build())
                                         .initialValue(0.02D, 0.05D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.19998D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 1))
@@ -125,8 +139,8 @@ public class PanicNecklaceItem extends RAWearableRelicItem {
 
         if (ability.canPlayerUse(player)) {
             var radius = Math.max(1D, ability.getStatData("radius").getValue());
-            var perMobBonus = Math.max(0D, ability.getStatData("movement").getValue());
-            var maxBonus = Math.max(0D, ability.getStatData("max_movement").getValue());
+            var perMobBonus = Math.max(0D, ability.getStatData("movement").getStackedValue());
+            var maxBonus = Math.max(0D, ability.getStatData("max_movement").getStackedValue());
             var targetingMobs = countTargetingMobs(player, radius);
 
             totalThreats = targetingMobs + countOtherPlayers(player, radius);
@@ -154,7 +168,7 @@ public class PanicNecklaceItem extends RAWearableRelicItem {
             return;
         }
 
-        var attackSpeed = Math.max(0D, ability.getStatData("attack_speed").getValue()) * totalThreats;
+        var attackSpeed = Math.max(0D, ability.getStatData("attack_speed").getStackedValue()) * totalThreats;
 
         if (attackSpeed <= EPSILON)
             EntityUtils.removeAttribute(slotContext, stack, Attributes.ATTACK_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
@@ -225,46 +239,26 @@ public class PanicNecklaceItem extends RAWearableRelicItem {
 
             var source = event.getSource().getEntity();
             var fromTargetingMob = source instanceof Mob mob && mob.getTarget() == player;
-            var resistance = 0D;
-            var contributions = new java.util.LinkedHashMap<RelicStacks.Entry, Double>();
-            var entries = RelicStackingUtils.stacks(player, ModItems.PANIC_NECKLACE.value(), "panic");
+            var entries = RelicStacks.of(player, ModItems.PANIC_NECKLACE.value(), "panic");
 
             if (fromTargetingMob) {
                 for (var entry : entries)
                     entry.addExperience("targeted_hit", 1D);
             }
 
-            for (var entry : entries.withRank("resistance")) {
-                if (hasThreatInView(player, Math.max(1D, entry.stat("radius"))))
-                    continue;
+            var best = entries.withRank("resistance").best(entry -> hasThreatInView(player, Math.max(1D, entry.stat("radius"))) ? 0D : Math.max(0D, Math.min(1D, entry.stat("resistance"))));
 
-                var value = Math.max(0D, Math.min(1D, entry.stat("resistance")));
-
-                if (value <= 0D)
-                    continue;
-
-                resistance += value;
-                contributions.put(entry, value);
-            }
-
-            if (resistance <= 0D)
+            if (best == null)
                 return;
 
-            var total = resistance;
-
-            resistance = Math.min(1D, resistance);
-
             var baseDamage = event.getAmount();
-            var reducedDamage = (float) (baseDamage * (1D - resistance));
+            var reducedDamage = (float) (baseDamage * (1D - best.value()));
             var absorbed = Math.max(0F, baseDamage - reducedDamage);
 
             event.setAmount(reducedDamage);
 
-            if (absorbed <= 0F)
-                return;
-
-            for (var contribution : contributions.entrySet())
-                contribution.getKey().addMetric("absorbed_damage", absorbed * contribution.getValue() / total);
+            if (absorbed > 0F)
+                best.entry().addMetric("absorbed_damage", absorbed);
         }
 
         @SubscribeEvent
@@ -281,27 +275,18 @@ public class PanicNecklaceItem extends RAWearableRelicItem {
                 if (!player.isAlive() || player == threat)
                     continue;
 
-                var heal = 0D;
-                var healing = new java.util.ArrayList<RelicStacks.Entry>();
+                var healing = RelicStacks.lookup(player, ModItems.PANIC_NECKLACE.value(), "panic").stacking("heal").entries().stream()
+                        .filter(entry -> entry.contribution() > 0D && isThreatForPlayer(threat, player, Math.max(1D, entry.source().stat("radius"))))
+                        .toList();
+                var heal = healing.stream().mapToDouble(entry -> entry.contribution()).sum();
 
-                for (var entry : RelicStackingUtils.stacks(player, ModItems.PANIC_NECKLACE.value(), "panic").withRank("healing")) {
-                    if (!isThreatForPlayer(threat, player, Math.max(1D, entry.stat("radius"))))
-                        continue;
-
-                    heal += Math.max(0D, entry.stat("heal"));
-                    healing.add(entry);
-                }
-
-                if (healing.isEmpty())
+                if (heal <= 0D)
                     continue;
 
                 if (threat instanceof Mob) {
                     for (var entry : healing)
-                        entry.addExperience("targeted_kill", 1D);
+                        entry.source().addExperience("targeted_kill", 1D);
                 }
-
-                if (heal <= 0D)
-                    continue;
 
                 var beforeHealth = player.getHealth();
 
@@ -313,7 +298,7 @@ public class PanicNecklaceItem extends RAWearableRelicItem {
                     continue;
 
                 for (var entry : healing)
-                    entry.addMetric("healing_restored", restored * Math.max(0D, entry.stat("heal")) / heal);
+                    entry.source().addMetric("healing_restored", restored * entry.contribution() / heal);
             }
         }
     }

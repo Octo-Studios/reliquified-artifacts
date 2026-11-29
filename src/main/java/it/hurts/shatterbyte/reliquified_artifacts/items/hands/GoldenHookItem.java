@@ -11,12 +11,14 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import it.hurts.sskirillss.relics.utils.MathUtils;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.LivingEntity;
@@ -39,21 +41,31 @@ public class GoldenHookItem extends RAWearableRelicItem {
                                 .rankModifier(3, "crowd_pull")
                                 .rankModifier(5, "disarm")
                                 .stat(AbilityStatTemplate.builder("experience_bonus")
+                                        .stacking(StatStackingType.ADDITIVE)
                                         .initialValue(0.15D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 2.49987D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("experience_pull_radius")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("boat_guard").isEnabled())
+                                                .build())
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.005D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("entities_pull_radius")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("crowd_pull").isEnabled())
+                                                .build())
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.005D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("steal_chance")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("disarm").isEnabled())
+                                                .build())
                                         .initialValue(0.01D, 0.025D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.05003D)
                                         .formatValue(value -> MathUtils.round(value * 100D, 0))
@@ -120,12 +132,12 @@ public class GoldenHookItem extends RAWearableRelicItem {
     }
 
     private static void tryAutoPickupExperience(Player player) {
-        var entries = RelicStackingUtils.stacks(player, ModItems.GOLDEN_HOOK.value(), "hook").withRank("boat_guard");
-        var radius = entries.sum(entry -> Math.max(0D, entry.stat("experience_pull_radius")));
+        var ranges = RelicStacks.lookup(player, ModItems.GOLDEN_HOOK.value(), "hook").stacking("experience_pull_radius").entries();
 
-        if (radius <= 0D)
+        if (ranges.isEmpty() || ranges.getFirst().value() <= 0D)
             return;
 
+        var radius = ranges.getFirst().value();
         var radiusSq = radius * radius;
         var pickedOrbs = 0;
 
@@ -140,14 +152,8 @@ public class GoldenHookItem extends RAWearableRelicItem {
                 pickedOrbs++;
         }
 
-        if (pickedOrbs <= 0)
-            return;
-
-        for (var entry : entries) {
-            var share = Math.max(0D, entry.stat("experience_pull_radius")) / radius;
-
-            entry.addMetric("xp_orbs_picked", pickedOrbs * share);
-        }
+        if (pickedOrbs > 0)
+            ranges.getFirst().source().addMetric("xp_orbs_picked", pickedOrbs);
     }
 
     @EventBusSubscriber(modid = ReliquifiedArtifacts.MODID)
@@ -174,8 +180,8 @@ public class GoldenHookItem extends RAWearableRelicItem {
             if (player == null)
                 return;
 
-            var entries = RelicStackingUtils.stacks(player, ModItems.GOLDEN_HOOK.value(), "hook");
-            var bonus = entries.sum(entry -> Math.max(0D, entry.stat("experience_bonus")));
+            var stacking = RelicStacks.lookup(player, ModItems.GOLDEN_HOOK.value(), "hook").stacking("experience_bonus");
+            var bonus = stacking.total().orElse(0D);
 
             if (bonus <= 0D)
                 return;
@@ -187,13 +193,16 @@ public class GoldenHookItem extends RAWearableRelicItem {
 
             var gainedExperience = Math.max(0, boostedExperience - droppedExperience);
 
-            for (var entry : entries) {
-                var share = Math.max(0D, entry.stat("experience_bonus")) / bonus;
+            for (var entry : stacking.entries()) {
+                var share = entry.contribution() / bonus;
 
-                entry.addExperience("xp_drop", 1D);
+                if (share <= 0D)
+                    continue;
+
+                entry.source().addExperience("xp_drop", share);
 
                 if (gainedExperience > 0)
-                    entry.addMetric("bonus_experience_gained", gainedExperience * share);
+                    entry.source().addMetric("bonus_experience_gained", gainedExperience * share);
             }
         }
 
@@ -202,9 +211,9 @@ public class GoldenHookItem extends RAWearableRelicItem {
             if (!(event.getSource().getEntity() instanceof Player player) || event.getSource().getDirectEntity() != player || player.level().isClientSide() || event.getEntity() == player || event.getAmount() <= 0F)
                 return;
 
-            var entries = RelicStackingUtils.stacks(player, ModItems.GOLDEN_HOOK.value(), "hook");
-            var pullEntries = entries.withRank("crowd_pull");
-            var pullRadius = pullEntries.sum(entry -> Math.max(0D, entry.stat("entities_pull_radius")));
+            var lookup = RelicStacks.lookup(player, ModItems.GOLDEN_HOOK.value(), "hook");
+            var pull = lookup.stacking("entities_pull_radius");
+            var pullRadius = pull.total().orElse(0D);
 
             var fullyChargedAttack = player.getAttackStrengthScale(0.5F) > 0.9F;
 
@@ -237,15 +246,13 @@ public class GoldenHookItem extends RAWearableRelicItem {
                     }
                 }
 
-                if (pulledTargets > 0) {
-                    for (var entry : pullEntries)
-                        entry.addExperience("crowd_pull_target", pulledTargets);
-                }
+                if (pulledTargets > 0)
+                    pull.entries().getFirst().source().addExperience("crowd_pull_target", pulledTargets);
             }
 
             var target = event.getEntity();
 
-            for (var entry : entries.withRank("disarm")) {
+            for (var entry : lookup.forStat("steal_chance")) {
                 var stealChance = Math.max(0D, Math.min(1D, entry.stat("steal_chance")));
 
                 if (stealChance <= 0D || player.getRandom().nextDouble() > stealChance || !tryStealItem(player, target))

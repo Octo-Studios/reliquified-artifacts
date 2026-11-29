@@ -1,9 +1,10 @@
 package it.hurts.shatterbyte.reliquified_artifacts.items.hat;
 
+import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -12,7 +13,9 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.items.relics.base.data.leveling.LevelingTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
@@ -32,12 +35,8 @@ import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import top.theillusivec4.curios.api.SlotContext;
 
 import java.util.Collection;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.UUID;
 
 public class NightVisionGogglesItem extends RAWearableRelicItem {
-    private static final Map<UUID, Integer> DARK_MOVEMENT_TICKS = new HashMap<>();
 
     @Override
     public RelicTemplate constructDefaultRelicTemplate() {
@@ -49,16 +48,25 @@ public class NightVisionGogglesItem extends RAWearableRelicItem {
                                 .rankModifier(3, "evasion")
                                 .rankModifier(5, "ambush")
                                 .stat(AbilityStatTemplate.builder("amount")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getMode().equals("enabled"))
+                                                .build())
                                         .initialValue(0.05D, 0.25D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.99988D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("miss_chance")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getMode().equals("enabled") && ability.getRankModifierData("evasion").isEnabled())
+                                                .build())
                                         .initialValue(0.05D, 0.25D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.50025D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("damage_bonus")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getMode().equals("enabled") && ability.getRankModifierData("ambush").isEnabled())
+                                                .build())
                                         .initialValue(0.15D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 2.49987D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
@@ -103,25 +111,22 @@ public class NightVisionGogglesItem extends RAWearableRelicItem {
         if (!(slotContext.entity() instanceof Player player))
             return;
 
-        var relicData = this.getRelicData(player, stack);
-        var ability = relicData.getAbilitiesData().getAbilityData("vision");
-        var enabled = ability.getMode().equals("enabled");
+        var best = RelicStacks.forStat(player, this, "vision", "amount").best(entry -> entry.stat("amount"));
 
-        if (enabled) {
-            player.addEffect(new MobEffectInstance(MobEffects.NIGHT_VISION, 10, 0, false, false));
-        } else if (isNightVision(player.getActiveEffects())) {
-            player.removeEffect(MobEffects.NIGHT_VISION);
+        if (best == null) {
+            if (isNightVision(player.getActiveEffects()))
+                player.removeEffect(MobEffects.NIGHT_VISION);
+
+            return;
         }
+
+        if (best.entry().stack() != stack)
+            return;
+
+        player.addEffect(new MobEffectInstance(MobEffects.NIGHT_VISION, 10, 0, false, false));
 
         if (player.level().isClientSide())
             return;
-
-        var playerId = player.getUUID();
-
-        if (!ability.canPlayerUse(player) || !enabled) {
-            DARK_MOVEMENT_TICKS.remove(playerId);
-            return;
-        }
 
         var darknessFactor = getDarknessFactor(player);
 
@@ -129,19 +134,19 @@ public class NightVisionGogglesItem extends RAWearableRelicItem {
             return;
 
         if (player.tickCount % 20 == 0)
-            ability.getStatisticData().getMetricData("darkness_duration").addValue(1D);
+            best.entry().addMetric("darkness_duration", 1D);
 
         if (!isMoving(player))
             return;
 
-        var movementTicks = DARK_MOVEMENT_TICKS.getOrDefault(playerId, 0) + 1;
+        var movementTicks = stack.getOrDefault(RADataComponent.TIME, 0) + 1;
 
         while (movementTicks >= 100) {
-            relicData.getLevelingData().addExperience("vision", "vision", 1D);
+            best.entry().addExperience("vision", 1D);
             movementTicks -= 100;
         }
 
-        DARK_MOVEMENT_TICKS.put(playerId, movementTicks);
+        stack.set(RADataComponent.TIME, movementTicks);
     }
 
     public boolean isNightVision(Collection<MobEffectInstance> activeEffects) {
@@ -163,11 +168,9 @@ public class NightVisionGogglesItem extends RAWearableRelicItem {
         var normalizedSky = Math.max(0D, Math.min(1D, skyBrightness / (double) maxBrightness));
         var skyFactor = Math.max(0D, Math.min(1D, 1D - (skyDarken / maxSkyDarken)));
 
-        // Any strong light source (sky or block) suppresses darkness effects.
         var ambientBrightness = Math.max(normalizedBlock, normalizedSky * skyFactor);
         var rawDarkness = Math.max(0D, Math.min(1D, 1D - ambientBrightness));
 
-        // Effects start only in genuinely dark places.
         var activationThreshold = 0.5D;
 
         if (rawDarkness <= activationThreshold)
@@ -190,19 +193,16 @@ public class NightVisionGogglesItem extends RAWearableRelicItem {
                 return;
 
             var darkness = getDarknessFactor(player);
+            var best = RelicStacks.forStat(player, ModItems.NIGHT_VISION_GOGGLES.value(), "vision", "miss_chance").best(entry -> Math.clamp(entry.stat("miss_chance"), 0D, 1D) * darkness);
 
-            for (var entry : RelicStackingUtils.stacks(player, ModItems.NIGHT_VISION_GOGGLES.value(), "vision", data -> data.getMode().equals("enabled")).withRank("evasion")) {
-                var chance = Math.max(0D, Math.min(1D, entry.stat("miss_chance"))) * darkness;
+            if (best == null || player.getRandom().nextDouble() > best.value())
+                return;
 
-                if (chance > 0D && player.getRandom().nextDouble() <= chance) {
-                    event.setCanceled(true);
-                    entry.addMetric("evasion_misses", 1D);
-                    entry.addMetric("evasion_damage_avoided", event.getAmount());
-                    entry.addExperience("evasion_miss", 1D);
+            event.setCanceled(true);
 
-                    return;
-                }
-            }
+            best.entry().addMetric("evasion_misses", 1D);
+            best.entry().addMetric("evasion_damage_avoided", event.getAmount());
+            best.entry().addExperience("evasion_miss", 1D);
         }
 
         @SubscribeEvent
@@ -214,15 +214,15 @@ public class NightVisionGogglesItem extends RAWearableRelicItem {
             var baseDamage = event.getAmount();
             var bonus = 0D;
 
-            for (var entry : RelicStackingUtils.stacks(player, ModItems.NIGHT_VISION_GOGGLES.value(), "vision", data -> data.getMode().equals("enabled")).withRank("ambush")) {
-                var localBonus = Math.max(0D, entry.stat("damage_bonus")) * darkness;
+            for (var entry : RelicStacks.lookup(player, ModItems.NIGHT_VISION_GOGGLES.value(), "vision").stacking("damage_bonus").entries()) {
+                var localBonus = Math.max(0D, entry.contribution()) * darkness;
 
                 if (localBonus <= 0D)
                     continue;
 
                 bonus += localBonus;
 
-                entry.addMetric("ambush_bonus_damage", baseDamage * localBonus);
+                entry.source().addMetric("ambush_bonus_damage", baseDamage * localBonus);
             }
 
             if (bonus > 0D)
@@ -237,7 +237,7 @@ public class NightVisionGogglesItem extends RAWearableRelicItem {
             if (!(event.getCamera().getEntity() instanceof Player player))
                 return;
 
-            if (RelicStackingUtils.stacks(player, ModItems.NIGHT_VISION_GOGGLES.value(), "vision", data -> data.getMode().equals("enabled")).withRank("clarity").isEmpty())
+            if (RelicStacks.of(player, ModItems.NIGHT_VISION_GOGGLES.value(), "vision", data -> data.getMode().equals("enabled")).withRank("clarity").isEmpty())
                 return;
 
             event.setNearPlaneDistance(-8F);

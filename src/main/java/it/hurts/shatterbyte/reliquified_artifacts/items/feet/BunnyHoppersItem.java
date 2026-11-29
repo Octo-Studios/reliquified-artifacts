@@ -7,13 +7,15 @@ import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
 import it.hurts.shatterbyte.reliquified_artifacts.network.packets.BunnyJumpReleasePacket;
 import it.hurts.shatterbyte.reliquified_artifacts.network.packets.PowerJumpPacket;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.*;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStacking;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.api.relics.synergies.SynergyTemplate;
 import it.hurts.sskirillss.relics.api.relics.synergies.conditions.AbilityConditionTemplate;
 import it.hurts.sskirillss.relics.api.relics.synergies.conditions.RelicConditionTemplate;
@@ -23,6 +25,7 @@ import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import it.hurts.sskirillss.relics.network.NetworkHandler;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.utils.FlawlessUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import it.hurts.sskirillss.relics.utils.ParticleUtils;
@@ -60,16 +63,23 @@ public class BunnyHoppersItem extends RAWearableRelicItem {
                                 .rankModifier(3, "safe_landing")
                                 .rankModifier(5, "impact")
                                 .stat(AbilityStatTemplate.builder("duration")
+                                        .stacking(StatStackingType.ADDITIVE)
                                         .initialValue(0.5, 1D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 5.0005D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("repel_radius")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("repel").isEnabled())
+                                                .build())
                                         .initialValue(1D, 3D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 4.995D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("impact_damage_bonus")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("impact").isEnabled())
+                                                .build())
                                         .initialValue(0.25D, 0.5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.49925D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
@@ -124,9 +134,6 @@ public class BunnyHoppersItem extends RAWearableRelicItem {
             if (!player.level().isClientSide())
                 clearRuntimeState(stack);
 
-            if (player.level().isClientSide())
-                setClientJumpLocked(player, false);
-
             return;
         }
 
@@ -150,7 +157,7 @@ public class BunnyHoppersItem extends RAWearableRelicItem {
             if (!getFallingStarted(stack) && player.getKnownMovement().y < -0.01D)
                 setFallingStarted(stack, true);
 
-            if (!getFallingStarted(stack) && getToggled(stack) && getTime(stack) > 0 && !player.onGround() && !player.isFallFlying() && !player.getAbilities().flying)
+            if (!getFallingStarted(stack) && getToggled(stack) && getTime(stack) > 0 && !player.onGround() && !player.isFallFlying() && !player.getAbilities().flying && jumpSources(player).isController(stack))
                 spawnJumpParticles(player, stack);
 
             return;
@@ -171,7 +178,12 @@ public class BunnyHoppersItem extends RAWearableRelicItem {
         if (isClientJumpLocked(player) || getJumpLocked(stack))
             return;
 
-        var maxDurationTicks = getMaxDurationTicks(ability.getStatData("duration").getValue());
+        var sources = jumpSources(player);
+
+        if (!sources.isController(stack))
+            return;
+
+        var maxDurationTicks = getMaxDurationTicks(sources);
 
         if (maxDurationTicks <= 0 || getTime(stack) >= maxDurationTicks)
             return;
@@ -230,15 +242,13 @@ public class BunnyHoppersItem extends RAWearableRelicItem {
             clearRuntimeState(stack);
     }
 
-    public void registerPowerJumpTick(Player player, ItemStack stack) {
+    public void registerPowerJumpTick(Player player, ItemStack stack, int maxDurationTicks) {
         var ability = this.getRelicData(player, stack).getAbilitiesData().getAbilityData("jump");
 
         if (!ability.canPlayerUse(player)) {
             clearRuntimeState(stack);
             return;
         }
-
-        var maxDurationTicks = getMaxDurationTicks(ability.getStatData("duration").getValue());
 
         if (maxDurationTicks <= 0)
             return;
@@ -258,7 +268,14 @@ public class BunnyHoppersItem extends RAWearableRelicItem {
             setUsedMaxDuration(stack, true);
     }
 
-    private int getMaxDurationTicks(double seconds) {
+    public static RelicStacks jumpSources(Player player) {
+        return RelicStacks.forStat(player, ModItems.BUNNY_HOPPERS.value(), "jump", "duration")
+                .filter(entry -> ((BunnyHoppersItem) entry.relic()).getToggled(entry.stack()));
+    }
+
+    public static int getMaxDurationTicks(RelicStacks sources) {
+        var seconds = StatStacking.fromParticipants(sources, "duration").total().orElse(0D);
+
         return Math.max(0, (int) Math.round(Math.max(0D, seconds) * 20D));
     }
 
@@ -296,7 +313,7 @@ public class BunnyHoppersItem extends RAWearableRelicItem {
 
         var synergy = abilities.getSynergyData("cloud_jump");
 
-        if (!synergy.isEnabled() || !synergy.isEnabled())
+        if (synergy == null || synergy.getPairing().kit(stack) == null)
             return;
 
         armHighJump(player, stack);
@@ -398,8 +415,6 @@ public class BunnyHoppersItem extends RAWearableRelicItem {
             if (!(event.getEntity() instanceof Player player))
                 return;
 
-            var repelRadius = 0D;
-
             for (var stack : EntityUtils.findEquippedCurios(player, ModItems.BUNNY_HOPPERS.value())) {
                 if (!(stack.getItem() instanceof BunnyHoppersItem relic))
                     continue;
@@ -419,13 +434,14 @@ public class BunnyHoppersItem extends RAWearableRelicItem {
                     relic.armHighJump(player, stack);
                 }
 
-                if (player.level().isClientSide() || !ability.getRankModifierData("repel").isEnabled())
-                    continue;
-
-                repelRadius += Math.max(0D, ability.getStatData("repel_radius").getValue());
             }
 
-            if (player.level().isClientSide() || repelRadius <= 0D)
+            if (player.level().isClientSide())
+                return;
+
+            var repelRadius = RelicStacks.lookup(player, ModItems.BUNNY_HOPPERS.value(), "jump").stacking("repel_radius").total().orElse(0D);
+
+            if (repelRadius <= 0D)
                 return;
 
             var maxDistanceSq = repelRadius * repelRadius;
@@ -450,6 +466,10 @@ public class BunnyHoppersItem extends RAWearableRelicItem {
 
             var totalSafeHeight = 0F;
             var safeLanding = false;
+            var participants = RelicStacks.forStat(player, ModItems.BUNNY_HOPPERS.value(), "jump", "duration")
+                    .filter(entry -> ((BunnyHoppersItem) entry.relic()).getTime(entry.stack()) > 0);
+            var duration = StatStacking.fromParticipants(participants, "duration");
+            var totalDuration = duration.total().orElse(0D);
 
             for (var stack : EntityUtils.findEquippedCurios(player, ModItems.BUNNY_HOPPERS.value())) {
                 if (!(stack.getItem() instanceof BunnyHoppersItem relic))
@@ -472,13 +492,19 @@ public class BunnyHoppersItem extends RAWearableRelicItem {
                 var jumpHeight = (float) Math.max(0D, jumpPeakY - jumpStartY);
                 var jumpDurationSeconds = spentTicks / 20D;
 
-                ability.getStatisticData().getMetricData("high_jumps_done").addValue(1D);
-                ability.getStatisticData().getMetricData("jump_duration").addValue(jumpDurationSeconds);
+                if (totalDuration > 0D) {
+                    var share = duration.contribution(stack).orElse(0D) / totalDuration;
 
-                if (jumpHeight > 0F)
-                    relic.getRelicData(player, stack).getLevelingData().addExperience("jump", "jump_height", jumpHeight * 0.1D);
+                    if (duration.entries().getFirst().stack() == stack)
+                        ability.getStatisticData().getMetricData("high_jumps_done").addValue(1D);
 
-                totalSafeHeight += jumpHeight * 1.1F;
+                    ability.getStatisticData().getMetricData("jump_duration").addValue(jumpDurationSeconds * share);
+
+                    if (jumpHeight > 0F && share > 0D)
+                        relic.getRelicData(player, stack).getLevelingData().addExperience("jump", "jump_height", jumpHeight * 0.1D * share);
+                }
+
+                totalSafeHeight = Math.max(totalSafeHeight, jumpHeight * 1.1F);
                 safeLanding |= ability.getRankModifierData("safe_landing").isEnabled();
 
                 relic.setTime(stack, 0);
@@ -509,9 +535,11 @@ public class BunnyHoppersItem extends RAWearableRelicItem {
             var bonus = 0D;
             var baseDamage = event.getAmount();
 
-            for (var entry : RelicStackingUtils.stacks(player, ModItems.BUNNY_HOPPERS.value(), "jump").withRank("impact")) {
+            var impacts = RelicStacks.lookup(player, ModItems.BUNNY_HOPPERS.value(), "jump").stacking("impact_damage_bonus");
+
+            for (var entry : impacts.entries()) {
                 var stack = entry.stack();
-                var relic = (BunnyHoppersItem) entry.relic();
+                var relic = (BunnyHoppersItem) entry.source().relic();
 
                 var jumpStartY = relic.getJumpStartY(stack);
                 var jumpPeakY = Math.max(jumpStartY, relic.getJumpPeakY(stack));
@@ -519,7 +547,7 @@ public class BunnyHoppersItem extends RAWearableRelicItem {
                 if (relic.getTime(stack) <= 0 || jumpPeakY <= jumpStartY)
                     continue;
 
-                var perBlockBonus = Math.max(0D, entry.stat("impact_damage_bonus"));
+                var perBlockBonus = Math.max(0D, entry.contribution());
                 var climbedBlocks = jumpPeakY - jumpStartY;
                 var localBonus = perBlockBonus * climbedBlocks;
 
@@ -528,8 +556,8 @@ public class BunnyHoppersItem extends RAWearableRelicItem {
 
                 bonus += localBonus;
 
-                entry.addExperience("impact_hit", 1D);
-                entry.addMetric("impact_bonus_damage", baseDamage * localBonus);
+                entry.source().addExperience("impact_hit", 1D);
+                entry.source().addMetric("impact_bonus_damage", baseDamage * localBonus);
             }
 
             if (bonus <= 0D)

@@ -1,9 +1,7 @@
 package it.hurts.shatterbyte.reliquified_artifacts.network.packets;
 
-import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.items.feet.BunnyHoppersItem;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -31,12 +29,9 @@ public class BunnyJumpReleasePacket implements CustomPacketPayload {
         ctx.enqueueWork(() -> {
             var player = ctx.player();
 
-            if (player == null)
-                return;
-
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.BUNNY_HOPPERS.value())) {
-                if (!(stack.getItem() instanceof BunnyHoppersItem relic))
-                    continue;
+            for (var entry : BunnyHoppersItem.jumpSources(player)) {
+                var relic = (BunnyHoppersItem) entry.relic();
+                var stack = entry.stack();
 
                 relic.setJumpLocked(stack, true);
                 relic.setToggled(stack, false);

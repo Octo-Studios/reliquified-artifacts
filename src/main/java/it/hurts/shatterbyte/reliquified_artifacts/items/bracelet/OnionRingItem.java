@@ -6,7 +6,6 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -15,10 +14,12 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.UseAnim;
@@ -39,21 +40,32 @@ public class OnionRingItem extends RAWearableRelicItem {
                                 .rankModifier(3, "sustenance")
                                 .rankModifier(5, "perfect_focus")
                                 .stat(AbilityStatTemplate.builder("speed_per_hunger")
+                                        .stacking(StatStackingType.ADDITIVE)
                                         .initialValue(0.01D, 0.05D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.10005D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("food_boost")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("food_rush").isEnabled()
+                                                        && getFoodBoostTicks(ability.getAbilitiesData().getRelicData().getStack()) > 0)
+                                                .build())
                                         .initialValue(0.1D, 0.25D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.99988D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("food_boost_duration")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("food_rush").isEnabled())
+                                                .build())
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.005D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("hunger_restore_chance")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("sustenance").isEnabled())
+                                                .build())
                                         .initialValue(0.05D, 0.1D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.50005D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
@@ -109,7 +121,7 @@ public class OnionRingItem extends RAWearableRelicItem {
         setFoodBoostTicks(stack, 0);
     }
 
-    private int getFoodBoostTicks(ItemStack stack) {
+    private static int getFoodBoostTicks(ItemStack stack) {
         return Math.max(0, stack.getOrDefault(RADataComponent.ONION_RING_FOOD_BOOST_TICKS.get(), 0));
     }
 
@@ -131,29 +143,10 @@ public class OnionRingItem extends RAWearableRelicItem {
                 return;
 
             var hunger = Math.max(0, player.getFoodData().getFoodLevel());
-            var speedPerHunger = 0D;
-            var foodRushBonus = 0D;
-            var instantBreak = false;
-
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.ONION_RING.value())) {
-                if (!(stack.getItem() instanceof OnionRingItem relic))
-                    continue;
-
-                var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("hunger_mining");
-
-                if (!ability.canPlayerUse(player)) {
-                    relic.setFoodBoostTicks(stack, 0);
-                    continue;
-                }
-
-                speedPerHunger = Math.max(speedPerHunger, Math.max(0D, ability.getStatData("speed_per_hunger").getValue()));
-
-                if (ability.getRankModifierData("food_rush").isEnabled() && relic.getFoodBoostTicks(stack) > 0)
-                    foodRushBonus = Math.max(foodRushBonus, Math.max(0D, ability.getStatData("food_boost").getValue()));
-
-                if (ability.getRankModifierData("perfect_focus").isEnabled() && hunger >= 20)
-                    instantBreak = true;
-            }
+            var lookup = RelicStacks.lookup(player, ModItems.ONION_RING.value(), "hunger_mining");
+            var speedPerHunger = lookup.stacking("speed_per_hunger").total().orElse(0D);
+            var foodRushBonus = lookup.stacking("food_boost").total().orElse(0D);
+            var instantBreak = hunger >= 20 && !lookup.active(ability -> ability.getRankModifierData("perfect_focus").isEnabled()).isEmpty();
 
             var multiplier = 1D + speedPerHunger * hunger + foodRushBonus;
 
@@ -182,23 +175,11 @@ public class OnionRingItem extends RAWearableRelicItem {
             if (event.getItem().getUseAnimation() != UseAnim.EAT)
                 return;
 
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.ONION_RING.value())) {
-                if (!(stack.getItem() instanceof OnionRingItem relic))
-                    continue;
+            for (var entry : RelicStacks.forStat(player, ModItems.ONION_RING.value(), "hunger_mining", "food_boost_duration")) {
+                var ticks = secondsToTicks(entry.stat("food_boost_duration"));
 
-                var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("hunger_mining");
-
-                if (!ability.canPlayerUse(player) || !ability.getRankModifierData("food_rush").isEnabled()) {
-                    relic.setFoodBoostTicks(stack, 0);
-                    continue;
-                }
-
-                var durationTicks = secondsToTicks(ability.getStatData("food_boost_duration").getValue());
-
-                if (durationTicks <= 0)
-                    continue;
-
-                relic.setFoodBoostTicks(stack, Math.max(relic.getFoodBoostTicks(stack), durationTicks));
+                if (ticks > 0)
+                    ((OnionRingItem) entry.relic()).setFoodBoostTicks(entry.stack(), Math.max(getFoodBoostTicks(entry.stack()), ticks));
             }
         }
 
@@ -210,14 +191,27 @@ public class OnionRingItem extends RAWearableRelicItem {
                 return;
 
             var instantBreakBlock = event.getState().getDestroySpeed(player.level(), event.getPos()) <= 0F;
-            var entries = RelicStackingUtils.stacks(player, ModItems.ONION_RING.value(), "hunger_mining");
+            var lookup = RelicStacks.lookup(player, ModItems.ONION_RING.value(), "hunger_mining");
+            var entries = lookup.active(ability -> true);
 
-            if (!instantBreakBlock) {
-                for (var entry : entries) {
-                    entry.addMetric("mined_blocks", 1D);
+            if (!instantBreakBlock && !entries.isEmpty()) {
+                var focus = entries.withRank("perfect_focus");
+                var source = focus.getController();
 
-                    if (player.getRandom().nextFloat() <= 0.1F)
-                        entry.addExperience("mined_block", 1D);
+                if (source == null || player.getFoodData().getFoodLevel() < 20) {
+                    var hunger = player.getFoodData().getFoodLevel();
+                    var speeds = lookup.stacking("speed_per_hunger");
+                    var boosts = lookup.stacking("food_boost");
+                    var best = entries.best(entry -> speeds.contribution(entry.stack()).orElse(0D) * hunger + boosts.contribution(entry.stack()).orElse(0D));
+
+                    source = best == null ? null : best.entry();
+                }
+
+                if (source != null) {
+                    source.addMetric("mined_blocks", 1D);
+
+                    if (player.getRandom().nextFloat() < 0.1F)
+                        source.addExperience("mined_block", 1D);
                 }
             }
 

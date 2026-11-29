@@ -5,7 +5,6 @@ import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -14,21 +13,25 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
+import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
+
+import java.util.Comparator;
 
 public class WitheredBraceletItem extends RAWearableRelicItem {
     @Override
@@ -40,26 +43,36 @@ public class WitheredBraceletItem extends RAWearableRelicItem {
                                 .rankModifier(3, "spread")
                                 .rankModifier(5, "leech")
                                 .stat(AbilityStatTemplate.builder("chance")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(0.05D, 0.15D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.99997D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("wither_duration")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 30.0075D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("wither_level")
+                                        .stacking(StatStackingType.PARALLEL)
+                                        .rounding(Math::round)
                                         .initialValue(1D, 1D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 5.0005D)
                                         .formatValue(value -> (int) MathUtils.round(value, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("spread_duration")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("spread").isEnabled())
+                                                .build())
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.005D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("spread_radius")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("spread").isEnabled())
+                                                .build())
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 30.0075D)
                                         .formatValue(value -> MathUtils.round(value, 1))
@@ -92,28 +105,25 @@ public class WitheredBraceletItem extends RAWearableRelicItem {
         return event.getSource().is(DamageTypes.WITHER) || event.getSource().is(DamageTypes.WITHER_SKULL);
     }
 
-    private static boolean isWitherDamage(LivingDamageEvent.Post event) {
-        return event.getSource().is(DamageTypes.WITHER) || event.getSource().is(DamageTypes.WITHER_SKULL);
-    }
+    private static void applyWitherFromBracelet(LivingEntity target, Player owner, RelicStacks.Entry source, int ticks, int amplifier) {
+        var current = target.getEffect(MobEffects.WITHER);
 
-    private static boolean applyWitherFromBracelet(LivingEntity target, Player owner, int ticks, int amplifier) {
-        if (ticks <= 0)
-            return false;
+        if (ticks <= 0 || current != null && (current.getAmplifier() > amplifier || current.getAmplifier() == amplifier && current.getDuration() >= ticks))
+            return;
 
-        var newlyWithered = !target.hasEffect(MobEffects.WITHER);
-
-        target.addEffect(new MobEffectInstance(MobEffects.WITHER, ticks, Math.max(0, amplifier), false, true));
+        if (!target.addEffect(new MobEffectInstance(MobEffects.WITHER, ticks, amplifier, false, true)))
+            return;
 
         var data = target.getPersistentData();
-        var expireTick = owner.level().getGameTime() + Math.max(1L, ticks);
-
-        if (data.hasUUID("reliquified_artifacts_withered_bracelet_owner") && owner.getUUID().equals(data.getUUID("reliquified_artifacts_withered_bracelet_owner")))
-            expireTick = Math.max(expireTick, data.getLong("reliquified_artifacts_withered_bracelet_expire"));
 
         data.putUUID("reliquified_artifacts_withered_bracelet_owner", owner.getUUID());
-        data.putLong("reliquified_artifacts_withered_bracelet_expire", expireTick);
+        data.putUUID("reliquified_artifacts_withered_bracelet_source", getOrCreateEffectSourceId(source.stack()));
+        data.putLong("reliquified_artifacts_withered_bracelet_expire", owner.level().getGameTime() + ticks);
 
-        return newlyWithered;
+        if (current == null) {
+            source.addExperience("new_wither_target", 1D);
+            source.addMetric("withered_targets", 1D);
+        }
     }
 
     private static Player getActiveOwner(LivingEntity target) {
@@ -140,18 +150,18 @@ public class WitheredBraceletItem extends RAWearableRelicItem {
         return server.getPlayerList().getPlayer(data.getUUID("reliquified_artifacts_withered_bracelet_owner"));
     }
 
-    private static void awardNewWitherTarget(WitheredBraceletItem relic, Player owner, ItemStack stack, int targets) {
-        if (targets <= 0)
-            return;
+    private static RelicStacks.Entry getSource(LivingEntity target, Player owner) {
+        var data = target.getPersistentData();
 
-        var relicData = relic.getRelicData(owner, stack);
-        var ability = relicData.getAbilitiesData().getAbilityData("withering");
+        if (!data.hasUUID("reliquified_artifacts_withered_bracelet_source"))
+            return null;
 
-        if (!ability.canPlayerUse(owner))
-            return;
+        var id = data.getUUID("reliquified_artifacts_withered_bracelet_source");
 
-        relicData.getLevelingData().addExperience("withering", "new_wither_target", targets);
-        ability.getStatisticData().getMetricData("withered_targets").addValue(targets);
+        var copies = RelicStacks.of(owner, ModItems.WITHERED_BRACELET.value(), "withering")
+                .filter(entry -> id.equals(entry.stack().get(RADataComponent.EFFECT_SOURCE_ID.get())));
+
+        return copies.size() == 1 ? copies.getController() : null;
     }
 
     @EventBusSubscriber(modid = ReliquifiedArtifacts.MODID)
@@ -164,21 +174,7 @@ public class WitheredBraceletItem extends RAWearableRelicItem {
                 return;
 
             if (isWitherDamage(event)) {
-                var witherImmune = false;
-
-                for (var stack : EntityUtils.findEquippedCurios(entity, ModItems.WITHERED_BRACELET.value())) {
-                    if (!(stack.getItem() instanceof WitheredBraceletItem relic))
-                        continue;
-
-                    var ability = relic.getRelicData(entity, stack).getAbilitiesData().getAbilityData("withering");
-
-                    if (ability.canPlayerUse(entity) && ability.getRankModifierData("resistance").isEnabled()) {
-                        witherImmune = true;
-                        break;
-                    }
-                }
-
-                if (witherImmune) {
+                if (RelicStacks.of(entity, ModItems.WITHERED_BRACELET.value(), "withering").any("resistance")) {
                     event.setAmount(0F);
                     event.setCanceled(true);
                 }
@@ -189,32 +185,13 @@ public class WitheredBraceletItem extends RAWearableRelicItem {
             if (!(event.getSource().getEntity() instanceof Player player) || event.getSource().getDirectEntity() != player || event.getEntity() == player)
                 return;
 
-            var target = event.getEntity();
+            var source = RelicStacks.of(player, ModItems.WITHERED_BRACELET.value(), "withering").getEntries().stream()
+                    .filter(entry -> player.getRandom().nextDouble() < entry.stat("chance"))
+                    .max(Comparator.comparingDouble((RelicStacks.Entry entry) -> entry.stat("wither_level"))
+                            .thenComparingDouble(entry -> entry.stat("wither_duration")));
 
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.WITHERED_BRACELET.value())) {
-                if (!(stack.getItem() instanceof WitheredBraceletItem relic))
-                    continue;
-
-                var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("withering");
-
-                if (!ability.canPlayerUse(player))
-                    continue;
-
-                var chance = Math.max(0D, Math.min(1D, ability.getStatData("chance").getValue()));
-
-                if (chance <= 0D || player.getRandom().nextDouble() > chance)
-                    continue;
-
-                var durationTicks = secondsToTicks(ability.getStatData("wither_duration").getValue());
-
-                if (durationTicks <= 0)
-                    continue;
-
-                var witherLevel = Math.max(1, (int) MathUtils.round(ability.getStatData("wither_level").getValue(), 0));
-
-                if (applyWitherFromBracelet(target, player, durationTicks, witherLevel - 1))
-                    awardNewWitherTarget(relic, player, stack, 1);
-            }
+            source.ifPresent(entry -> applyWitherFromBracelet(entity, player, entry, secondsToTicks(entry.stat("wither_duration")),
+                    Math.max(0, (int) entry.stat("wither_level") - 1)));
         }
 
         @SubscribeEvent
@@ -230,49 +207,18 @@ public class WitheredBraceletItem extends RAWearableRelicItem {
             if (owner == null || !owner.isAlive())
                 return;
 
-            var spreadDuration = 0;
-            var spreadRadius = 0D;
-            var spreadAmplifier = 0;
-            var spreaders = new java.util.ArrayList<ItemStack>();
+            var source = getSource(entity, owner);
 
-            for (var stack : EntityUtils.findEquippedCurios(owner, ModItems.WITHERED_BRACELET.value())) {
-                if (!(stack.getItem() instanceof WitheredBraceletItem relic))
-                    continue;
-
-                var ability = relic.getRelicData(owner, stack).getAbilitiesData().getAbilityData("withering");
-
-                if (!ability.canPlayerUse(owner) || !ability.getRankModifierData("spread").isEnabled())
-                    continue;
-
-                var localDuration = secondsToTicks(ability.getStatData("spread_duration").getValue());
-                var localRadius = Math.max(0D, ability.getStatData("spread_radius").getValue());
-                var localAmplifier = Math.max(0, (int) MathUtils.round(ability.getStatData("wither_level").getValue(), 0) - 1);
-
-                if (localDuration > 0 && localRadius > 0D)
-                    spreaders.add(stack);
-
-                spreadDuration = Math.max(spreadDuration, localDuration);
-                spreadRadius += localRadius;
-                spreadAmplifier = Math.max(spreadAmplifier, localAmplifier);
-            }
-
-            if (spreadDuration <= 0 || spreadRadius <= 0D || spreaders.isEmpty())
+            if (source == null || !source.rank("spread"))
                 return;
 
-            var radiusSq = spreadRadius * spreadRadius;
-            var newWitheredTargets = 0;
+            var radius = source.stat("spread_radius");
+            var ticks = secondsToTicks(source.stat("spread_duration"));
+            var amplifier = Math.max(0, (int) source.stat("wither_level") - 1);
 
-            for (var nearby : level.getEntitiesOfClass(LivingEntity.class, entity.getBoundingBox().inflate(spreadRadius), target -> target.isAlive() && target != entity && target != owner)) {
-                if (nearby.distanceToSqr(entity) > radiusSq)
-                    continue;
-
-                if (applyWitherFromBracelet(nearby, owner, spreadDuration, spreadAmplifier))
-                    newWitheredTargets++;
-            }
-
-            if (newWitheredTargets > 0) {
-                for (var spreadStack : spreaders)
-                    awardNewWitherTarget((WitheredBraceletItem) spreadStack.getItem(), owner, spreadStack, newWitheredTargets);
+            for (var nearby : level.getEntitiesOfClass(LivingEntity.class, entity.getBoundingBox().inflate(radius), target -> target.isAlive() && target != entity && target != owner)) {
+                if (nearby.distanceToSqr(entity) <= radius * radius)
+                    applyWitherFromBracelet(nearby, owner, source, ticks, amplifier);
             }
         }
 
@@ -280,7 +226,7 @@ public class WitheredBraceletItem extends RAWearableRelicItem {
         public static void onLivingDamagePost(LivingDamageEvent.Post event) {
             var target = event.getEntity();
 
-            if (target.level().isClientSide() || event.getNewDamage() <= 0F || !isWitherDamage(event))
+            if (target.level().isClientSide() || event.getNewDamage() <= 0F || !event.getSource().is(DamageTypes.WITHER))
                 return;
 
             var owner = getActiveOwner(target);
@@ -288,16 +234,19 @@ public class WitheredBraceletItem extends RAWearableRelicItem {
             if (owner == null || !owner.isAlive())
                 return;
 
-            for (var entry : RelicStackingUtils.stacks(owner, ModItems.WITHERED_BRACELET.value(), "withering").withRank("leech")) {
-                var healthBefore = owner.getHealth();
+            var source = getSource(target, owner);
 
-                owner.heal(event.getNewDamage());
+            if (source == null || !source.rank("leech"))
+                return;
 
-                var healed = Math.max(0F, owner.getHealth() - healthBefore);
+            var healthBefore = owner.getHealth();
 
-                if (healed > 0F)
-                    entry.addMetric("leech_healing_done", healed);
-            }
+            owner.heal(event.getNewDamage());
+
+            var healed = owner.getHealth() - healthBefore;
+
+            if (healed > 0F)
+                source.addMetric("leech_healing_done", healed);
         }
     }
 }

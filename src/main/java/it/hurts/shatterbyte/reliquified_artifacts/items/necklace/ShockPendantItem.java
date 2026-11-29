@@ -1,5 +1,7 @@
 package it.hurts.shatterbyte.reliquified_artifacts.items.necklace;
 
+import net.minecraft.world.entity.player.Player;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModItems;
@@ -15,12 +17,13 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.entities.ElectricSparkEntity;
 import it.hurts.sskirillss.relics.init.RelicsEntities;
 import it.hurts.sskirillss.relics.init.RelicsMobEffects;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.effect.MobEffectInstance;
@@ -29,6 +32,8 @@ import net.minecraft.world.item.ItemStack;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
+
+import java.util.LinkedHashMap;
 
 public class ShockPendantItem extends RAWearableRelicItem {
     @Override
@@ -40,36 +45,49 @@ public class ShockPendantItem extends RAWearableRelicItem {
                                 .rankModifier(3, "conductor")
                                 .rankModifier(5, "tremor")
                                 .stat(AbilityStatTemplate.builder("chance")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(0.1D, 0.2D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.5003D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("distance")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.005D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("bounces")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(1D, 3D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.0035D)
                                         .formatValue(value -> (int) MathUtils.round(value, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("damage")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(1D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 19.9975D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("damage_modifier")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("conductor").isEnabled())
+                                                .build())
                                         .initialValue(0.15D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.00048D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("tremor_chance")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("tremor").isEnabled())
+                                                .build())
                                         .initialValue(0.05D, 0.1D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.25015D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("tremor_duration")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("tremor").isEnabled())
+                                                .build())
                                         .initialValue(1D, 3D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 4.995D)
                                         .formatValue(value -> MathUtils.round(value, 1))
@@ -125,50 +143,40 @@ public class ShockPendantItem extends RAWearableRelicItem {
     @EventBusSubscriber(modid = ReliquifiedArtifacts.MODID)
     public static class CommonEvents {
         @SubscribeEvent
+        public static void onSparkHit(LivingDamageEvent.Post event) {
+            if (event.getEntity().level().isClientSide() || event.getNewDamage() <= 0F || !(event.getSource().getDirectEntity() instanceof ElectricSparkEntity spark)
+                    || !(spark.getOwner() instanceof LivingEntity owner) || !(spark.getStack().getItem() instanceof ShockPendantItem relic))
+                return;
+
+            var source = owner instanceof Player player ? resolveEffectSource(player, spark.getStack(), "shock") : spark.getStack();
+
+            if (source.isEmpty())
+                return;
+
+            var ability = relic.getRelicData(owner, source).getAbilitiesData().getAbilityData("shock");
+
+            ability.getStatisticData().getMetricData("spark_targets_hit").addValue(1D);
+            ability.getStatisticData().getMetricData("spark_damage_dealt").addValue(event.getNewDamage());
+        }
+
+        @SubscribeEvent
         public static void onLivingIncomingDamage(LivingIncomingDamageEvent event) {
             var entity = event.getEntity();
 
             if (entity.level().isClientSide() || event.getAmount() <= 0F)
                 return;
 
-            if (event.getSource().getDirectEntity() instanceof ElectricSparkEntity spark && spark.getOwner() instanceof LivingEntity owner) {
-                var sparkStack = spark.getStack();
-
-                if (!sparkStack.isEmpty() && sparkStack.getItem() instanceof ShockPendantItem relic) {
-                    var ability = relic.getRelicData(owner, sparkStack).getAbilitiesData().getAbilityData("shock");
-
-                    ability.getStatisticData().getMetricData("spark_targets_hit").addValue(1D);
-                    ability.getStatisticData().getMetricData("spark_damage_dealt").addValue(event.getAmount());
-                }
-            }
-
             var attacker = event.getSource().getEntity() instanceof LivingEntity living && living != entity ? living : null;
             var lightningDamage = event.getSource().is(DamageTypes.LIGHTNING_BOLT);
             var gameTime = entity.level().getGameTime();
-            var lightningImmune = false;
-            ShockPendantItem lightningRelic = null;
-            ItemStack lightningStack = ItemStack.EMPTY;
+            var entries = RelicStacks.of(entity, ModItems.SHOCK_PENDANT.value(), "shock");
             var tremorDuration = 0D;
-            var tremorEntries = new java.util.LinkedHashMap<RelicStacks.Entry, Double>();
+            var tremorEntries = new LinkedHashMap<RelicStacks.Entry, Double>();
 
-            for (var stack : EntityUtils.findEquippedCurios(entity, ModItems.SHOCK_PENDANT.value())) {
-                if (!(stack.getItem() instanceof ShockPendantItem relic))
-                    continue;
-
-                var relicData = relic.getRelicData(entity, stack);
-                var ability = relicData.getAbilitiesData().getAbilityData("shock");
-
-                if (!ability.canPlayerUse(entity))
-                    continue;
-
-                if (lightningDamage && ability.getRankModifierData("resistance").isEnabled()) {
-                    lightningImmune = true;
-
-                    if (lightningRelic == null) {
-                        lightningRelic = relic;
-                        lightningStack = stack;
-                    }
-                }
+            for (var entry : entries) {
+                var stack = entry.stack();
+                var ability = entry.ability();
+                var relicData = entry.relicData();
 
                 if (attacker != null) {
                     var chance = Math.max(0D, Math.min(1D, ability.getStatData("chance").getValue()));
@@ -193,6 +201,8 @@ public class ShockPendantItem extends RAWearableRelicItem {
                             spark.setOwner(entity);
                             spark.setStack(stack);
 
+                            getOrCreateEffectSourceId(stack);
+
                             entity.level().addFreshEntity(spark);
 
                             relicData.getLevelingData().addExperience("shock", "spark_created", 1D);
@@ -203,32 +213,35 @@ public class ShockPendantItem extends RAWearableRelicItem {
 
                 if (ability.getRankModifierData("tremor").isEnabled()) {
                     var currentChance = Math.max(0D, Math.min(1D, ability.getStatData("tremor_chance").getValue()));
-                    var currentDuration = Math.max(0D, ability.getStatData("tremor_duration").getValue());
+                    var currentDuration = Math.max(0D, ability.getStatData("tremor_duration").getStackedValue());
 
                     if (attacker != null && currentChance > 0D && currentDuration > 0D && entity.getRandom().nextDouble() <= currentChance) {
                         tremorDuration += currentDuration;
-                        tremorEntries.put(new RelicStacks.Entry(entity, stack, relic, ability), currentDuration);
+                        tremorEntries.put(entry, currentDuration);
                     }
                 }
             }
 
-            if (lightningDamage && lightningImmune) {
+            var resistance = entries.withRank("resistance").getController();
+
+            if (lightningDamage && resistance != null) {
                 event.setAmount(0F);
                 event.setCanceled(true);
 
-                if (lightningRelic != null && lightningRelic.canAwardLightningExperience(lightningStack, gameTime)) {
-                    var relicData = lightningRelic.getRelicData(entity, lightningStack);
-                    var ability = relicData.getAbilitiesData().getAbilityData("shock");
+                var relic = (ShockPendantItem) resistance.relic();
 
-                    relicData.getLevelingData().addExperience("shock", "lightning_resist", 1D);
-                    ability.getStatisticData().getMetricData("lightning_resists").addValue(1D);
-                    lightningRelic.setLastLightningExperienceTick(lightningStack, gameTime);
+                if (relic.canAwardLightningExperience(resistance.stack(), gameTime)) {
+                    resistance.addExperience("lightning_resist", 1D);
+                    resistance.addMetric("lightning_resists", 1D);
+
+                    relic.setLastLightningExperienceTick(resistance.stack(), gameTime);
                 }
             }
 
             if (attacker != null && tremorDuration > 0D) {
                 var durationTicks = Math.max(1, (int) Math.round(tremorDuration * 20D));
-                attacker.addEffect(new MobEffectInstance(RelicsMobEffects.TREMOR, durationTicks, 0, false, true));
+                if (!attacker.addEffect(new MobEffectInstance(RelicsMobEffects.TREMOR, durationTicks, 0, false, true)))
+                    return;
 
                 for (var contribution : tremorEntries.entrySet()) {
                     contribution.getKey().addExperience("tremor_applied", 1D);

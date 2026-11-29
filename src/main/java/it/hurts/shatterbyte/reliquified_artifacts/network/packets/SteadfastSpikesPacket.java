@@ -2,14 +2,14 @@ package it.hurts.shatterbyte.reliquified_artifacts.network.packets;
 
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
+import it.hurts.shatterbyte.reliquified_artifacts.items.feet.SteadfastSpikesItem;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.entity.player.Player;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 import javax.annotation.Nonnull;
@@ -33,36 +33,45 @@ public class SteadfastSpikesPacket implements CustomPacketPayload {
 
     public void handle(IPayloadContext ctx) {
         ctx.enqueueWork(() -> {
-            Player player = ctx.player();
+            var player = ctx.player();
 
-            var stacks = RelicStackingUtils.stacks(player, ModItems.STEADFAST_SPIKES.value(), "wall_slide", data -> data.getMode().equals("enabled"));
+            var lookup = RelicStacks.lookup(player, ModItems.STEADFAST_SPIKES.value(), "wall_slide");
+            var stacks = lookup.active(data -> data.getMode().equals("enabled"));
 
             if (stacks.isEmpty())
                 return;
 
             player.fallDistance = 0;
 
-            var data = player.getPersistentData();
             var gameTime = player.level().getGameTime();
-            var lastTick = data.getLong("reliquified_artifacts_steadfast_spikes_wall_slide_tick");
 
-            if (lastTick != gameTime) {
-                var ticks = data.getInt("reliquified_artifacts_steadfast_spikes_wall_slide_ticks") + 1;
+            var protection = lookup.stacking("damage_resistance").entries();
+            var source = protection.isEmpty() ? stacks.getController() : protection.getFirst().source();
+
+            for (var entry : stacks) {
+                var relic = (SteadfastSpikesItem) entry.relic();
+                var stack = entry.stack();
+
+                if (relic.getLastSlideTick(stack) == gameTime)
+                    continue;
+
+                relic.setLastSlideTick(stack, gameTime);
+
+                if (stack != source.stack())
+                    continue;
+
+                var ticks = relic.getSlideTicks(stack) + 1;
                 var seconds = ticks / 20;
 
                 if (seconds > 0) {
-                    for (var entry : stacks) {
-                        entry.addExperience("wall_slide_time", seconds);
-                        entry.addMetric("wall_slide_time", seconds);
-                    }
+                    entry.addExperience("wall_slide_time", seconds);
+                    entry.addMetric("wall_slide_time", seconds);
 
                     ticks %= 20;
                 }
 
-                data.putInt("reliquified_artifacts_steadfast_spikes_wall_slide_ticks", ticks);
+                relic.setSlideTicks(stack, ticks);
             }
-
-            data.putLong("reliquified_artifacts_steadfast_spikes_wall_slide_tick", gameTime);
         });
     }
     @Override

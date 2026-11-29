@@ -6,7 +6,6 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
-import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -15,9 +14,12 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -27,6 +29,8 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import top.theillusivec4.curios.api.SlotContext;
+
+import java.util.LinkedHashMap;
 
 public class VampiricGloveItem extends RAWearableRelicItem {
     @Override
@@ -38,31 +42,48 @@ public class VampiricGloveItem extends RAWearableRelicItem {
                                 .rankModifier(3, "execution_heal")
                                 .rankModifier(5, "overheal_absorption")
                                 .stat(AbilityStatTemplate.builder("lifesteal")
+                                        .stacking(StatStackingType.ADDITIVE)
                                         .initialValue(0.1D, 0.25D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.99988D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("streak_heal_bonus")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("streak").isEnabled())
+                                                .build())
                                         .initialValue(0.01D, 0.025D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.07496D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("streak_window")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("streak").isEnabled())
+                                                .build())
                                         .initialValue(1D, 3D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 4.995D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("max_streak_bonuses")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("streak").isEnabled())
+                                                .build())
+                                        .rounding(Math::round)
                                         .initialValue(1D, 3D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 4.995D)
                                         .formatValue(value -> (int) MathUtils.round(value, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("kill_heal")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("execution_heal").isEnabled())
+                                                .build())
                                         .initialValue(0.1D, 0.25D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.50025D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("overheal_absorption_cap")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("overheal_absorption").isEnabled())
+                                                .build())
                                         .initialValue(2D, 6D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 20.007D)
                                         .formatValue(value -> MathUtils.round(value, 1))
@@ -105,7 +126,7 @@ public class VampiricGloveItem extends RAWearableRelicItem {
             return;
         }
 
-        var cap = Math.max(0D, ability.getStatData("overheal_absorption_cap").getValue());
+        var cap = Math.max(0D, ability.getStatData("overheal_absorption_cap").getStackedValue());
 
         if (cap <= 0D)
             removeAbsorptionCap(slotContext, stack);
@@ -224,8 +245,9 @@ public class VampiricGloveItem extends RAWearableRelicItem {
             var gameTime = player.level().getGameTime();
             var killed = !event.getEntity().isAlive() || event.getEntity().getHealth() <= 0F;
             var totalHealing = 0D;
-            var totalOverhealCap = 0D;
-            var healingEntries = new java.util.LinkedHashMap<RelicStacks.Entry, Double>();
+            var caps = RelicStacks.lookup(player, ModItems.VAMPIRIC_GLOVE.value(), "vampire").stacking("overheal_absorption_cap");
+            var totalOverhealCap = caps.total().orElse(0D);
+            var healingEntries = new LinkedHashMap<RelicStacks.Entry, Double>();
 
             for (var stack : EntityUtils.findEquippedCurios(player, ModItems.VAMPIRIC_GLOVE.value())) {
                 if (!(stack.getItem() instanceof VampiricGloveItem relic))
@@ -257,10 +279,10 @@ public class VampiricGloveItem extends RAWearableRelicItem {
                     relic.clearState(stack);
                 }
 
-                var healingPercent = Math.max(0D, ability.getStatData("lifesteal").getValue());
+                var healingPercent = Math.max(0D, ability.getStatData("lifesteal").getStackedValue());
 
                 if (ability.getRankModifierData("streak").isEnabled() && streak > 0) {
-                    var streakBonus = Math.max(0D, ability.getStatData("streak_heal_bonus").getValue());
+                    var streakBonus = Math.max(0D, ability.getStatData("streak_heal_bonus").getStackedValue());
 
                     healingPercent += streakBonus * streak;
                 }
@@ -268,7 +290,7 @@ public class VampiricGloveItem extends RAWearableRelicItem {
                 var healing = Math.max(0D, event.getNewDamage()) * healingPercent;
 
                 if (killed && ability.getRankModifierData("execution_heal").isEnabled()) {
-                    var killHeal = Math.max(0D, Math.min(1D, ability.getStatData("kill_heal").getValue()));
+                    var killHeal = Math.max(0D, Math.min(1D, ability.getStatData("kill_heal").getStackedValue()));
 
                     healing += player.getMaxHealth() * killHeal;
                 }
@@ -277,9 +299,6 @@ public class VampiricGloveItem extends RAWearableRelicItem {
                     continue;
 
                 totalHealing += healing;
-
-                if (ability.getRankModifierData("overheal_absorption").isEnabled())
-                    totalOverhealCap += Math.max(0D, ability.getStatData("overheal_absorption_cap").getValue());
 
                 healingEntries.put(new RelicStacks.Entry(player, stack, relic, ability), healing);
             }
@@ -291,6 +310,11 @@ public class VampiricGloveItem extends RAWearableRelicItem {
             var healedHealth = Math.max(0D, result.healedHealth());
             var gainedAbsorption = Math.max(0D, result.gainedAbsorption());
 
+            if (gainedAbsorption > 0D && totalOverhealCap > 0D) {
+                for (var entry : caps.entries())
+                    entry.source().addMetric("absorption_gained", gainedAbsorption * entry.contribution() / totalOverhealCap);
+            }
+
             for (var contribution : healingEntries.entrySet()) {
                 var share = contribution.getValue() / totalHealing;
 
@@ -299,8 +323,6 @@ public class VampiricGloveItem extends RAWearableRelicItem {
                     contribution.getKey().addMetric("healing_done", healedHealth * share);
                 }
 
-                if (gainedAbsorption > 0D)
-                    contribution.getKey().addMetric("absorption_gained", gainedAbsorption * share);
             }
         }
     }

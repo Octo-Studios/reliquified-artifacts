@@ -1,12 +1,12 @@
 package it.hurts.shatterbyte.reliquified_artifacts.items.necklace;
 
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -15,7 +15,9 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsMobEffects;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
@@ -44,16 +46,23 @@ public class CharmOfSinkingItem extends RAWearableRelicItem {
                                 .rankModifier(3, "resistance")
                                 .rankModifier(5, "immortality")
                                 .stat(AbilityStatTemplate.builder("air_restore_speed")
+                                        .stacking(StatStackingType.BEST)
                                         .initialValue(1D, 3D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.0035D)
                                         .formatValue(value -> MathUtils.round(value, 2))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("resistance_per_block")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("resistance").isEnabled())
+                                                .build())
                                         .initialValue(0.01D, 0.025D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.05003D)
                                         .formatValue(value -> MathUtils.round(value * 100D, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("immortality_delay")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("immortality").isEnabled())
+                                                .build())
                                         .initialValue(10D, 15D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 7.4925D)
                                         .formatValue(value -> MathUtils.round(value, 1))
@@ -98,33 +107,14 @@ public class CharmOfSinkingItem extends RAWearableRelicItem {
             return;
         }
 
+        var lookup = RelicStacks.lookup(player, this, "sinking");
         var onBottom = isStandingOnBottomUnderWater(player);
 
         if (onBottom && player.getAirSupply() < player.getMaxAirSupply()) {
-            var maxAir = player.getMaxAirSupply();
-            var beforeAir = player.getAirSupply();
-            var beforeBubbles = getAirBubbleCount(beforeAir, maxAir);
+            var bestAir = lookup.forStat("air_restore_speed").best(entry -> entry.stat("air_restore_speed"));
 
-            var airAfterDrainCompensation = Math.min(maxAir, beforeAir + 1);
-            var airRestorePerSecond = Math.max(0D, ability.getStatData("air_restore_speed").getValue());
-            var progress = getAirRestoreProgress(stack) + airRestorePerSecond / 20D;
-            var extraAir = (int) Math.floor(progress);
-
-            if (extraAir > 0)
-                progress -= extraAir;
-
-            var afterAir = Math.min(maxAir, airAfterDrainCompensation + Math.max(0, extraAir));
-            var afterBubbles = getAirBubbleCount(afterAir, maxAir);
-            var gainedBubbles = Math.max(0, afterBubbles - beforeBubbles);
-
-            player.setAirSupply(afterAir);
-
-            if (gainedBubbles > 0) {
-                ability.getStatisticData().getMetricData("air_bubbles_restored").addValue(gainedBubbles);
-                this.getRelicData(player, stack).getLevelingData().addExperience("sinking", "air_bubble", gainedBubbles);
-            }
-
-            setAirRestoreProgress(stack, progress);
+            if (bestAir != null && bestAir.entry().stack() == stack)
+                restoreAir(player, stack, bestAir);
         } else {
             setAirRestoreProgress(stack, 0D);
         }
@@ -132,19 +122,23 @@ public class CharmOfSinkingItem extends RAWearableRelicItem {
         if (ability.getRankModifierData("fluid_collision").isEnabled() && player.isInWaterOrBubble())
             player.addEffect(new MobEffectInstance(MobEffects.DOLPHINS_GRACE, 10, 0, false, false));
 
-        if (!ability.getRankModifierData("immortality").isEnabled()) {
+        var delays = lookup.stacking("immortality_delay").entries();
+
+        if (delays.isEmpty() || delays.getFirst().stack() != stack) {
             resetImmobilityState(player, stack);
+
             return;
         }
 
         if (!onBottom || player.getDeltaMovement().lengthSqr() > 1.0E-4D) {
             resetImmobilityState(player, stack);
+
             return;
         }
 
         addStationaryTicks(stack, 1);
 
-        if (getStationaryTicks(stack) < getImmobilityDelayTicks(player, stack))
+        if (getStationaryTicks(stack) < Math.max(1, Math.round(delays.getFirst().value() * 20D)))
             return;
 
         player.addEffect(new MobEffectInstance(RelicsMobEffects.IMMORTALITY, 10, 0, false, false));
@@ -152,6 +146,33 @@ public class CharmOfSinkingItem extends RAWearableRelicItem {
 
         if (player.tickCount % 20 == 0)
             ability.getStatisticData().getMetricData("immortality_duration").addValue(1D);
+    }
+
+    private void restoreAir(Player player, ItemStack stack, RelicStacks.Best best) {
+        var maxAir = player.getMaxAirSupply();
+        var beforeAir = player.getAirSupply();
+        var beforeBubbles = getAirBubbleCount(beforeAir, maxAir);
+
+        var airAfterDrainCompensation = Math.min(maxAir, beforeAir + 1);
+        var airRestorePerSecond = best.value();
+        var progress = getAirRestoreProgress(stack) + airRestorePerSecond / 20D;
+        var extraAir = (int) Math.floor(progress);
+
+        if (extraAir > 0)
+            progress -= extraAir;
+
+        var afterAir = Math.min(maxAir, airAfterDrainCompensation + Math.max(0, extraAir));
+        var afterBubbles = getAirBubbleCount(afterAir, maxAir);
+        var gainedBubbles = Math.max(0, afterBubbles - beforeBubbles);
+
+        player.setAirSupply(afterAir);
+
+        if (gainedBubbles > 0) {
+            best.entry().addMetric("air_bubbles_restored", gainedBubbles);
+            best.entry().addExperience("air_bubble", gainedBubbles);
+        }
+
+        setAirRestoreProgress(stack, progress);
     }
 
     @Override
@@ -165,7 +186,7 @@ public class CharmOfSinkingItem extends RAWearableRelicItem {
     }
 
     private void resetImmobilityState(Player player, ItemStack stack) {
-        if (isImmortalityActive(stack))
+        if (isImmortalityActive(stack) && RelicStacks.of(player, this, "sinking").filter(entry -> entry.stack() != stack && isImmortalityActive(entry.stack())).isEmpty())
             player.removeEffect(RelicsMobEffects.IMMORTALITY);
 
         setImmortalityActive(stack, false);
@@ -194,13 +215,6 @@ public class CharmOfSinkingItem extends RAWearableRelicItem {
         }
 
         return depth;
-    }
-
-    private int getImmobilityDelayTicks(Player player, ItemStack stack) {
-        var ability = this.getRelicData(player, stack).getAbilitiesData().getAbilityData("sinking");
-        var seconds = Math.max(0D, ability.getStatData("immortality_delay").getValue());
-
-        return Math.max(1, (int) Math.round(seconds * 20D));
     }
 
     private static int getAirBubbleCount(int airSupply, int maxAirSupply) {
@@ -291,14 +305,13 @@ public class CharmOfSinkingItem extends RAWearableRelicItem {
             if (waterDepth <= 0)
                 return;
 
-            var entries = RelicStackingUtils.stacks(player, ModItems.CHARM_OF_SINKING.value(), "sinking").withRank("resistance");
-            var reduction = entries.sum(entry -> Math.min(1D, Math.max(0D, Math.min(1D, entry.stat("resistance_per_block"))) * waterDepth));
+            var best = RelicStacks.forStat(player, ModItems.CHARM_OF_SINKING.value(), "sinking", "resistance_per_block").best(entry -> entry.stat("resistance_per_block"));
 
-            if (reduction <= 0D)
+            if (best == null)
                 return;
 
             var baseDamage = event.getAmount();
-            var reducedDamage = (float) Math.max(0D, baseDamage * (1D - Math.min(1D, reduction)));
+            var reducedDamage = (float) Math.max(0D, baseDamage * (1D - Math.min(1D, best.value() * waterDepth)));
             var blockedDamage = Math.max(0F, baseDamage - reducedDamage);
 
             event.setAmount(reducedDamage);
@@ -306,12 +319,8 @@ public class CharmOfSinkingItem extends RAWearableRelicItem {
             if (blockedDamage <= 0F)
                 return;
 
-            for (var entry : entries) {
-                var share = blockedDamage * Math.min(1D, Math.max(0D, Math.min(1D, entry.stat("resistance_per_block"))) * waterDepth) / reduction;
-
-                entry.addExperience("blocked_damage", share);
-                entry.addMetric("damage_reduced", share);
-            }
+            best.entry().addExperience("blocked_damage", blockedDamage);
+            best.entry().addMetric("damage_reduced", blockedDamage);
         }
     }
 }

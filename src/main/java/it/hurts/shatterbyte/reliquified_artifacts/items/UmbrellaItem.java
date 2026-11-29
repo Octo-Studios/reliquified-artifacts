@@ -5,7 +5,6 @@ import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.handlers.KnockbackHelper;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RARelicItem;
-import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
 import it.hurts.shatterbyte.reliquified_artifacts.network.packets.UmbrellaBouncePacket;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
@@ -15,14 +14,18 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsMobEffects;
+import it.hurts.sskirillss.relics.init.RelicsRelicContainers;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import it.hurts.sskirillss.relics.utils.FlawlessUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import it.hurts.sskirillss.relics.utils.ParticleUtils;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
@@ -46,7 +49,6 @@ import net.neoforged.neoforge.common.ItemAbilities;
 import net.neoforged.neoforge.common.ItemAbility;
 import net.neoforged.neoforge.event.entity.living.LivingShieldBlockEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
-import top.theillusivec4.curios.api.SlotContext;
 
 import java.awt.*;
 
@@ -56,26 +58,37 @@ public class UmbrellaItem extends RARelicItem {
     @Override
     public RelicTemplate constructDefaultRelicTemplate() {
         return RelicTemplate.builder()
+                .activeContainers(RelicsRelicContainers.HANDS.get())
                 .abilities(AbilitiesTemplate.builder()
                         .ability(AbilityTemplate.builder("glider")
                                 .rankModifier(1, "bounce")
                                 .rankModifier(5, "vanishing")
                                 .stat(AbilityStatTemplate.builder("bounces")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("bounce").isEnabled())
+                                                .build())
                                         .initialValue(1D, 3D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 15.0015D)
                                         .formatValue(value -> (int) MathUtils.round(value, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("strength")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("bounce").isEnabled())
+                                                .build())
                                         .initialValue(0.5D, 0.75D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.99938D)
                                         .formatValue(value -> MathUtils.round(value, 2))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("vanishing_duration")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("vanishing").isEnabled())
+                                                .build())
                                         .initialValue(1D, 3D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.0035D)
                                         .formatValue(value -> MathUtils.round(value, 2))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("fall_speed")
+                                        .stacking(StatStackingType.BEST)
                                         .thresholdValue(0.01D, Double.MAX_VALUE)
                                         .initialValue(0.25D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.15033D)
@@ -100,16 +113,21 @@ public class UmbrellaItem extends RARelicItem {
                         .ability(AbilityTemplate.builder("shield")
                                 .rankModifier(3, "repel")
                                 .stat(AbilityStatTemplate.builder("hits")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(2D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 25.0025D)
                                         .formatValue(value -> (int) MathUtils.round(value, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("repel_distance")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("repel").isEnabled())
+                                                .build())
                                         .initialValue(0.5D, 1D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 2.001D)
                                         .formatValue(value -> MathUtils.round(value, 2))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("cooldown")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(10D, 15D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.9825D)
                                         .formatValue(value -> MathUtils.round(value, 1))
@@ -134,8 +152,8 @@ public class UmbrellaItem extends RARelicItem {
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         var stack = player.getItemInHand(hand);
 
-        if (player.getCooldowns().isOnCooldown(stack.getItem()))
-            return InteractionResultHolder.fail(stack);
+        if (getCooldown(stack) > 0)
+            return InteractionResultHolder.pass(stack);
 
         if (!canUseShield(player, stack))
             return InteractionResultHolder.pass(stack);
@@ -174,13 +192,17 @@ public class UmbrellaItem extends RARelicItem {
             return;
         }
 
+        var cooldown = getCooldown(stack);
+
+        if (cooldown > 0)
+            stack.set(RADataComponent.UMBRELLA_COOLDOWN.get(), cooldown - 1);
+
         setShowShieldBar(stack, isUsingShield(player, stack));
 
         syncBounceData(player, stack);
         syncShieldData(player, stack);
 
-        var isHeld = isHeld(player, stack);
-        var isFalling = isHeld && isFalling(player);
+        var isFalling = (player.getMainHandItem() == stack || player.getOffhandItem() == stack) && isFalling(player);
 
         if (isFalling) {
             setFallTicks(stack, getFallTicks(stack) + 1);
@@ -215,8 +237,13 @@ public class UmbrellaItem extends RARelicItem {
         if (!ability.canPlayerUse(player) || player.isInLiquid() || player.getDeltaMovement().y > 0)
             return;
 
+        var speeds = RelicStacks.lookup(player, this, "glider").stacking("fall_speed");
+
+        if (speeds.entries().isEmpty() || speeds.entries().getFirst().stack() != stack)
+            return;
+
         if (!player.isShiftKeyDown() && !isUsingShield(player, stack)) {
-            var fallSpeed = Math.max(0D, ability.getStatData("fall_speed").getValue());
+            var fallSpeed = speeds.total().orElse(0D);
 
             if (fallSpeed <= 0D)
                 return;
@@ -269,7 +296,7 @@ public class UmbrellaItem extends RARelicItem {
     }
 
     private boolean tryBounce(Player player, ItemStack stack, Vec3 look, float yaw) {
-        if (player.level().isClientSide() || !canUseBounce(player, stack) || !hasBounceCharges(player, stack) || player.getCooldowns().isOnCooldown(stack.getItem()))
+        if (player.level().isClientSide())
             return false;
 
         var ability = this.getRelicData(player, stack).getAbilitiesData().getAbilityData("glider");
@@ -292,7 +319,7 @@ public class UmbrellaItem extends RARelicItem {
 
         setBounceCount(stack, getBounceCount(stack) + 1);
         setBounceLandingRequired(stack, true);
-        player.getCooldowns().addCooldown(stack.getItem(), BOUNCE_ITEM_COOLDOWN_TICKS);
+        startCooldown(stack, BOUNCE_ITEM_COOLDOWN_TICKS);
         applyVanishingOnBounce(player, stack);
         ability.getStatisticData().getMetricData("bounces_done").addValue(1D);
         this.getRelicData(player, stack).getLevelingData().addExperience("glider", "bounce", 1D);
@@ -363,7 +390,7 @@ public class UmbrellaItem extends RARelicItem {
                 var cooldownTicks = getShieldCooldownTicks(player, stack);
 
                 if (cooldownTicks > 0)
-                    player.getCooldowns().addCooldown(stack.getItem(), cooldownTicks);
+                    startCooldown(stack, cooldownTicks);
             }
 
             setShieldHitCount(stack, 0);
@@ -450,20 +477,21 @@ public class UmbrellaItem extends RARelicItem {
         };
     }
 
-    private boolean isHeld(Player player, ItemStack stack) {
-        return player.getMainHandItem() == stack || player.getOffhandItem() == stack;
+    private static int getCooldown(ItemStack stack) {
+        return stack.getOrDefault(RADataComponent.UMBRELLA_COOLDOWN.get(), 0);
+    }
+
+    private static void startCooldown(ItemStack stack, int ticks) {
+        stack.set(RADataComponent.UMBRELLA_COOLDOWN.get(), ticks);
+        stack.set(RADataComponent.UMBRELLA_COOLDOWN_DURATION.get(), ticks);
     }
 
     private static ItemStack getHeldUmbrella(Player player) {
-        var main = player.getMainHandItem();
-
-        if (main.getItem() instanceof UmbrellaItem)
-            return main;
-
-        var offhand = player.getOffhandItem();
-
-        if (offhand.getItem() instanceof UmbrellaItem)
-            return offhand;
+        for (var stack : player.getHandSlots()) {
+            if (stack.getItem() instanceof UmbrellaItem relic && getCooldown(stack) == 0
+                    && relic.canUseBounce(player, stack) && relic.hasBounceCharges(player, stack))
+                return stack;
+        }
 
         return ItemStack.EMPTY;
     }
@@ -575,6 +603,9 @@ public class UmbrellaItem extends RARelicItem {
 
     @Override
     public boolean isBarVisible(ItemStack stack) {
+        if (getCooldown(stack) > 0)
+            return true;
+
         if (isShowingShieldBar(stack))
             return getShieldMaxHits(stack) > 0;
 
@@ -583,6 +614,11 @@ public class UmbrellaItem extends RARelicItem {
 
     @Override
     public int getBarWidth(ItemStack stack) {
+        var cooldown = getCooldown(stack);
+
+        if (cooldown > 0)
+            return Math.round(13F * (1F - (float) cooldown / stack.get(RADataComponent.UMBRELLA_COOLDOWN_DURATION.get())));
+
         if (isShowingShieldBar(stack)) {
             var maxHits = getShieldMaxHits(stack);
 
@@ -686,7 +722,9 @@ public class UmbrellaItem extends RARelicItem {
                 var cooldownTicks = relic.getShieldCooldownTicks(player, stack);
 
                 if (cooldownTicks > 0)
-                    player.getCooldowns().addCooldown(stack.getItem(), cooldownTicks);
+                    startCooldown(stack, cooldownTicks);
+
+                relic.setShieldHitCount(stack, 0);
 
                 player.stopUsingItem();
             }
@@ -710,8 +748,7 @@ public class UmbrellaItem extends RARelicItem {
             var player = event.getEntity();
             var stack = getHeldUmbrella(player);
 
-            if (!(stack.getItem() instanceof UmbrellaItem relic) || !relic.canUseBounce(player, stack)
-                    || !relic.hasBounceCharges(player, stack) || player.getCooldowns().isOnCooldown(stack.getItem()))
+            if (!(stack.getItem() instanceof UmbrellaItem relic))
                 return;
 
             var look = player.getLookAngle();
@@ -735,7 +772,8 @@ public class UmbrellaItem extends RARelicItem {
             player.setDeltaMovement(motion);
             player.hasImpulse = true;
             player.fallDistance = 0F;
-            player.getCooldowns().addCooldown(stack.getItem(), BOUNCE_ITEM_COOLDOWN_TICKS);
+
+            startCooldown(stack, BOUNCE_ITEM_COOLDOWN_TICKS);
         }
 
         @SubscribeEvent

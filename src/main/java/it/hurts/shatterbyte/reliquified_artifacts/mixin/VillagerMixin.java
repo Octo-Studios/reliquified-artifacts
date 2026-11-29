@@ -1,8 +1,8 @@
 package it.hurts.shatterbyte.reliquified_artifacts.mixin;
 
 import artifacts.registry.ModItems;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.player.Player;
 import org.spongepowered.asm.mixin.Mixin;
@@ -19,7 +19,7 @@ public abstract class VillagerMixin {
         if (player == null || villager.level().isClientSide())
             return;
 
-        var discount = Math.min(1D, RelicStackingUtils.stacks(player, ModItems.VILLAGER_HAT.value(), "trade_surge").sum(entry -> Math.max(0D, Math.min(1D, entry.stat("discount")))));
+        var discount = Math.clamp(RelicStacks.lookup(player, ModItems.VILLAGER_HAT.value(), "trade_surge").stacking("discount").total().orElse(0D), 0D, 1D);
 
         if (discount <= 0D)
             return;

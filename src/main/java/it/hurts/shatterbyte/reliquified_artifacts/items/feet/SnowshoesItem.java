@@ -13,9 +13,12 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.damagesource.DamageTypes;
@@ -39,11 +42,15 @@ public class SnowshoesItem extends RAWearableRelicItem {
                                 .rankModifier(3, "frost_immunity")
                                 .rankModifier(5, "linger")
                                 .stat(AbilityStatTemplate.builder("speed_bonus")
+                                        .stacking(StatStackingType.MULTIPLICATIVE)
                                         .initialValue(0.1D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.00048D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("linger_duration")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("linger").isEnabled())
+                                                .build())
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.005D)
                                         .formatValue(value -> MathUtils.round(value, 1))
@@ -113,7 +120,7 @@ public class SnowshoesItem extends RAWearableRelicItem {
 
         setSpeedCharge(stack, speedCharge);
 
-        var speedBonus = Math.max(0D, ability.getStatData("speed_bonus").getValue()) * speedCharge;
+        var speedBonus = Math.max(0D, ability.getStatData("speed_bonus").getStackedValue()) * speedCharge;
 
         if (speedBonus <= 0D)
             EntityUtils.removeAttribute(slotContext, stack, Attributes.MOVEMENT_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
@@ -185,37 +192,22 @@ public class SnowshoesItem extends RAWearableRelicItem {
                 if (!player.isAlive() || player.isSpectator())
                     continue;
 
-                SnowshoesItem activeRelic = null;
-                ItemStack activeStack = ItemStack.EMPTY;
-
-                for (var stack : EntityUtils.findEquippedCurios(player, ModItems.SNOWSHOES.value())) {
-                    if (!(stack.getItem() instanceof SnowshoesItem relic))
-                        continue;
-
-                    var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("snow");
-
-                    if (!ability.canPlayerUse(player))
-                        continue;
-
-                    activeRelic = relic;
-                    activeStack = stack;
-                    break;
-                }
-
-                if (activeRelic == null || !isOnSnowTerrain(player))
+                if (!isOnSnowTerrain(player) || player.getKnownMovement().multiply(1D, 0D, 1D).length() <= 1.0E-4D)
                     continue;
 
-                if (player.getKnownMovement().multiply(1D, 0D, 1D).length() <= 1.0E-4D)
+                var entries = RelicStacks.lookup(player, ModItems.SNOWSHOES.value(), "snow").stacking("speed_bonus").entries();
+
+                if (entries.isEmpty())
                     continue;
 
-                var relicData = activeRelic.getRelicData(player, activeStack);
-                var ability = relicData.getAbilitiesData().getAbilityData("snow");
+                var source = entries.getFirst().source();
+                var relicData = source.relicData();
+                var ability = source.ability();
 
                 if (player.tickCount % 20 == 0)
                     ability.getStatisticData().getMetricData("snow_movement_time").addValue(1D);
 
-                var data = player.getPersistentData();
-                var movingTicks = Math.max(0, data.getInt("reliquified_artifacts_snowshoes_snow_moving_ticks")) + 1;
+                var movingTicks = source.stack().getOrDefault(RADataComponent.TIME, 0) + 1;
 
                 if (movingTicks >= 100) {
                     var experience = movingTicks / 100;
@@ -224,7 +216,7 @@ public class SnowshoesItem extends RAWearableRelicItem {
                     movingTicks %= 100;
                 }
 
-                data.putInt("reliquified_artifacts_snowshoes_snow_moving_ticks", movingTicks);
+                source.stack().set(RADataComponent.TIME, movingTicks);
             }
         }
 

@@ -14,10 +14,13 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsMobEffects;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
@@ -39,16 +42,23 @@ public class RunningShoesItem extends RAWearableRelicItem {
                                 .rankModifier(3, "jump_boost")
                                 .rankModifier(5, "immortality")
                                 .stat(AbilityStatTemplate.builder("max_speed_bonus")
+                                        .stacking(StatStackingType.MULTIPLICATIVE)
                                         .initialValue(0.08D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.00048D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("max_step_bonus")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("step_up").isEnabled())
+                                                .build())
                                         .initialValue(0.15D, 0.45D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.71D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("jump_charge_bonus")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("jump_boost").isEnabled())
+                                                .build())
                                         .initialValue(0.05D, 0.1D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.25015D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
@@ -91,7 +101,7 @@ public class RunningShoesItem extends RAWearableRelicItem {
         if (!ability.canPlayerUse(player)) {
             setCharge(stack, 0D);
             EntityUtils.removeAttribute(slotContext, stack, Attributes.MOVEMENT_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
-            EntityUtils.removeAttribute(slotContext, stack, Attributes.STEP_HEIGHT, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            EntityUtils.removeAttribute(slotContext, stack, Attributes.STEP_HEIGHT, AttributeModifier.Operation.ADD_VALUE);
 
             return;
         }
@@ -106,12 +116,11 @@ public class RunningShoesItem extends RAWearableRelicItem {
 
         setCharge(stack, charge);
 
-        if (running) {
+        if (running && ability.getStatData("max_speed_bonus").getActiveStackingEfficiency().orElse(0D) == 1D) {
             if (player.tickCount % 20 == 0)
                 ability.getStatisticData().getMetricData("running_time").addValue(1D);
 
-            var data = player.getPersistentData();
-            var runningTicks = Math.max(0, data.getInt("reliquified_artifacts_running_shoes_running_ticks")) + 1;
+            var runningTicks = stack.getOrDefault(RADataComponent.TIME, 0) + 1;
 
             if (runningTicks >= 100) {
                 var experience = runningTicks / 100;
@@ -120,10 +129,10 @@ public class RunningShoesItem extends RAWearableRelicItem {
                 runningTicks %= 100;
             }
 
-            data.putInt("reliquified_artifacts_running_shoes_running_ticks", runningTicks);
+            stack.set(RADataComponent.TIME, runningTicks);
         }
 
-        var speedBonus = Math.max(0D, ability.getStatData("max_speed_bonus").getValue()) * charge;
+        var speedBonus = Math.max(0D, ability.getStatData("max_speed_bonus").getStackedValue()) * charge;
 
         if (speedBonus <= 0D)
             EntityUtils.removeAttribute(slotContext, stack, Attributes.MOVEMENT_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
@@ -131,17 +140,19 @@ public class RunningShoesItem extends RAWearableRelicItem {
             EntityUtils.resetAttribute(slotContext, stack, Attributes.MOVEMENT_SPEED, (float) speedBonus, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
 
         if (ability.getRankModifierData("step_up").isEnabled()) {
-            var stepBonus = Math.max(0D, ability.getStatData("max_step_bonus").getValue()) * charge;
+            var stepBonus = Math.max(0D, ability.getStatData("max_step_bonus").getStackedValue()) * charge;
 
             if (stepBonus <= 0D)
                 EntityUtils.removeAttribute(slotContext, stack, Attributes.STEP_HEIGHT, AttributeModifier.Operation.ADD_VALUE);
             else
                 EntityUtils.resetAttribute(slotContext, stack, Attributes.STEP_HEIGHT, (float) stepBonus, AttributeModifier.Operation.ADD_VALUE);
         } else {
-            EntityUtils.removeAttribute(slotContext, stack, Attributes.STEP_HEIGHT, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            EntityUtils.removeAttribute(slotContext, stack, Attributes.STEP_HEIGHT, AttributeModifier.Operation.ADD_VALUE);
         }
 
-        if (ability.getRankModifierData("immortality").isEnabled() && running && charge >= 0.999D) {
+        if (ability.getRankModifierData("immortality").isEnabled() && running && charge >= 0.999D
+                && RelicStacks.of(player, ModItems.RUNNING_SHOES.value(), "runner").withRank("immortality")
+                        .filter(entry -> ((RunningShoesItem) entry.relic()).getCharge(entry.stack()) >= 0.999D).isController(stack)) {
             player.addEffect(new MobEffectInstance(RelicsMobEffects.IMMORTALITY, 10, 0, false, false));
 
             if (player.tickCount % 20 == 0)
@@ -158,7 +169,7 @@ public class RunningShoesItem extends RAWearableRelicItem {
 
         setCharge(stack, 0D);
         EntityUtils.removeAttribute(slotContext, stack, Attributes.MOVEMENT_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
-        EntityUtils.removeAttribute(slotContext, stack, Attributes.STEP_HEIGHT, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+        EntityUtils.removeAttribute(slotContext, stack, Attributes.STEP_HEIGHT, AttributeModifier.Operation.ADD_VALUE);
     }
 
     private boolean isRunning(Player player) {
@@ -192,7 +203,7 @@ public class RunningShoesItem extends RAWearableRelicItem {
 
                 var bonus = Math.max(0D, Math.min(1D, ability.getStatData("jump_charge_bonus").getValue()));
 
-                if (bonus <= 0D)
+                if (bonus <= 0D || relic.getCharge(stack) >= 1D)
                     continue;
 
                 relic.setCharge(stack, Math.min(1D, relic.getCharge(stack) + bonus));

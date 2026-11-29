@@ -2,6 +2,7 @@ package it.hurts.shatterbyte.reliquified_artifacts.init;
 
 import com.mojang.serialization.Codec;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
@@ -10,11 +11,16 @@ import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
 import java.util.Map;
+import java.util.UUID;
 
 
 public class RADataComponent {
     public static final DeferredRegister<DataComponentType<?>> DATA_COMPONENTS = DeferredRegister.create(Registries.DATA_COMPONENT_TYPE, ReliquifiedArtifacts.MODID);
 
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<UUID>> EFFECT_SOURCE_ID = construct("effect_source_id", UUIDUtil.CODEC);
+
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> UMBRELLA_COOLDOWN = construct("umbrella/cooldown", Codec.INT);
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> UMBRELLA_COOLDOWN_DURATION = construct("umbrella/cooldown_duration", Codec.INT);
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> UMBRELLA_BOUNCE_COUNT = construct("umbrella/bounce_count", Codec.INT);
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> UMBRELLA_MAX_BOUNCES = construct("umbrella/max_bounces", Codec.INT);
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> UMBRELLA_BOUNCE_RECHARGE_TIMER = construct("umbrella/bounce_recharge_timer", Codec.INT);
@@ -77,6 +83,8 @@ public class RADataComponent {
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> STRIDER_SHOES_RECOVERY_TICKS = construct("strider_shoes/recovery_ticks", Codec.INT);
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> AQUA_DASHERS_RECOVERY_TICKS = construct("aqua_dashers/recovery_ticks", Codec.INT);
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> SNOWSHOES_LINGER_TICKS = construct("snowshoes/linger_ticks", Codec.INT);
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<Long>> STEADFAST_SPIKES_LAST_SLIDE_TICK = construct("steadfast_spikes/last_slide_tick", Codec.LONG);
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> STEADFAST_SPIKES_SLIDE_TICKS = construct("steadfast_spikes/slide_ticks", Codec.INT);
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> ROOTED_BOOTS_COOLDOWN_TICKS = construct("rooted_boots/cooldown_ticks", Codec.INT);
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> ROOTED_BOOTS_BONEMEAL_TICKS = construct("rooted_boots/bonemeal_ticks", Codec.INT);
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> WHOOPEE_CUSHION_COOLDOWN_TICKS = construct("whoopee_cushion/cooldown_ticks", Codec.INT);

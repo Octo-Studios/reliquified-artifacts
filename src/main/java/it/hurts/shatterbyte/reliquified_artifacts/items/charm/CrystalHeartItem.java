@@ -12,14 +12,16 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStacking;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsMobEffects;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.utils.RelicStacks;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
@@ -31,6 +33,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.living.LivingHealEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import top.theillusivec4.curios.api.SlotContext;
+
 
 public class CrystalHeartItem extends RAWearableRelicItem {
 
@@ -44,31 +47,51 @@ public class CrystalHeartItem extends RAWearableRelicItem {
                                 .rankModifier(3, "recuperation")
                                 .rankModifier(5, "survival")
                                 .stat(AbilityStatTemplate.builder("bonus_health")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> getCooldownTicks(ability.getAbilitiesData().getRelicData().getStack()) <= 0)
+                                                .build())
                                         .initialValue(2D, 6D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 20.007D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("cooldown")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(50D, 60D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.041D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("full_health_resistance")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("bastion").isEnabled()
+                                                        && getCooldownTicks(ability.getAbilitiesData().getRelicData().getStack()) <= 0)
+                                                .build())
                                         .initialValue(0.1D, 0.25D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.64988D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("low_health_heal_bonus")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("recuperation").isEnabled()
+                                                        && getCooldownTicks(ability.getAbilitiesData().getRelicData().getStack()) <= 0)
+                                                .build())
                                         .initialValue(0.15D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.00048D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("heavy_hit_threshold")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("survival").isEnabled()
+                                                        && getCooldownTicks(ability.getAbilitiesData().getRelicData().getStack()) <= 0)
+                                                .build())
                                         .initialValue(0.75D, 0.5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.24975D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("immortality_duration")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("survival").isEnabled()
+                                                        && getCooldownTicks(ability.getAbilitiesData().getRelicData().getStack()) <= 0)
+                                                .build())
                                         .initialValue(1D, 3D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.0035D)
                                         .formatValue(value -> MathUtils.round(value, 1))
@@ -115,7 +138,9 @@ public class CrystalHeartItem extends RAWearableRelicItem {
             return;
         }
 
-        var bonusHealth = Math.max(0D, ability.getStatData("bonus_health").getValue());
+        var health = ability.getStatData("bonus_health").getStacking();
+        var bonusHealth = health.contribution(stack).orElse(0D);
+
         applyBonusHealth(slotContext, stack, bonusHealth);
 
         var currentHealth = player.getHealth();
@@ -124,7 +149,7 @@ public class CrystalHeartItem extends RAWearableRelicItem {
         if (lastHealth < 0F)
             lastHealth = currentHealth;
 
-        var baseHealthThreshold = (float) Math.max(0D, player.getMaxHealth() - getActiveBonusHealth(player));
+        var baseHealthThreshold = (float) Math.max(0D, player.getMaxHealth() - health.total().orElse(0D));
 
         if (currentHealth < lastHealth && currentHealth <= baseHealthThreshold + 1.0E-3F) {
             var cooldownTicks = secondsToTicks(ability.getStatData("cooldown").getValue());
@@ -151,7 +176,7 @@ public class CrystalHeartItem extends RAWearableRelicItem {
         setLastHealth(stack, -1F);
     }
 
-    private int getCooldownTicks(ItemStack stack) {
+    private static int getCooldownTicks(ItemStack stack) {
         return Math.max(0, stack.getOrDefault(RADataComponent.CRYSTAL_HEART_COOLDOWN_TICKS.get(), 0));
     }
 
@@ -165,17 +190,6 @@ public class CrystalHeartItem extends RAWearableRelicItem {
 
     private void setLastHealth(ItemStack stack, float health) {
         stack.set(RADataComponent.CRYSTAL_HEART_LAST_HEALTH.get(), (double) health);
-    }
-
-    private static double getActiveBonusHealth(Player player) {
-        var total = 0D;
-
-        for (var entry : RelicStackingUtils.stacks(player, ModItems.CRYSTAL_HEART.value(), "heart")) {
-            if (((CrystalHeartItem) entry.relic()).getCooldownTicks(entry.stack()) <= 0)
-                total += Math.max(0D, entry.stat("bonus_health"));
-        }
-
-        return total;
     }
 
     private static void applyBonusHealth(SlotContext slotContext, ItemStack stack, double bonusHealth) {
@@ -218,39 +232,24 @@ public class CrystalHeartItem extends RAWearableRelicItem {
                 return;
 
             var incomingAmount = event.getAmount();
-            var reduction = 0D;
-            var immortalityTicks = 0;
-            var immortalityEntries = new java.util.ArrayList<RelicStacks.Entry>();
-            var entries = RelicStackingUtils.stacks(player, ModItems.CRYSTAL_HEART.value(), "heart").filter(entry -> ((CrystalHeartItem) entry.relic()).getCooldownTicks(entry.stack()) <= 0);
+            var lookup = RelicStacks.lookup(player, ModItems.CRYSTAL_HEART.value(), "heart");
 
-            for (var entry : entries) {
-                if (entry.rank("bastion") && player.getHealth() >= player.getMaxHealth() - 1.0E-3F)
-                    reduction += Math.max(0D, Math.min(1D, entry.stat("full_health_resistance")));
+            if (player.getHealth() >= player.getMaxHealth()) {
+                var reduction = Math.clamp(lookup.stacking("full_health_resistance").total().orElse(0D), 0D, 1D);
 
-                if (entry.rank("survival")) {
-                    var threshold = Math.max(0D, Math.min(1D, entry.stat("heavy_hit_threshold")));
-
-                    if (incomingAmount >= player.getMaxHealth() * threshold) {
-                        var durationTicks = secondsToTicks(entry.stat("immortality_duration"));
-
-                        if (durationTicks > 0) {
-                            immortalityTicks += (int) durationTicks;
-                            immortalityEntries.add(entry);
-                        }
-                    }
-                }
+                event.setAmount((float) (incomingAmount * (1D - reduction)));
             }
 
-            if (reduction > 0D)
-                event.setAmount((float) Math.max(0D, incomingAmount * (1D - Math.min(1D, reduction))));
+            var candidates = lookup.forStat("immortality_duration").filter(entry ->
+                    incomingAmount >= player.getMaxHealth() * entry.stat("heavy_hit_threshold"));
+            var duration = StatStacking.fromParticipants(candidates, "immortality_duration");
+            var ticks = (int) secondsToTicks(duration.total().orElse(0D));
 
-            if (immortalityTicks > 0) {
-                player.addEffect(new MobEffectInstance(RelicsMobEffects.IMMORTALITY, immortalityTicks, 0, false, false));
+            if (ticks > 0 && player.addEffect(new MobEffectInstance(RelicsMobEffects.IMMORTALITY, ticks, 0, false, false))) {
+                var source = duration.entries().getFirst().source();
 
-                for (var entry : immortalityEntries) {
-                    entry.addExperience("immortality_trigger", 1D);
-                    entry.addMetric("immortality_triggers", 1D);
-                }
+                source.addExperience("immortality_trigger", 1D);
+                source.addMetric("immortality_triggers", 1D);
             }
         }
 
@@ -262,30 +261,19 @@ public class CrystalHeartItem extends RAWearableRelicItem {
             var currentHealth = player.getHealth();
             var maxHealth = player.getMaxHealth();
             var incomingHeal = Math.min(event.getAmount(), Math.max(0F, maxHealth - currentHealth));
-            var bonusExtraHeal = 0D;
-            var entries = RelicStackingUtils.stacks(player, ModItems.CRYSTAL_HEART.value(), "heart").filter(entry -> ((CrystalHeartItem) entry.relic()).getCooldownTicks(entry.stack()) <= 0);
-            var baseHealthThreshold = Math.max(0D, maxHealth - entries.sum("bonus_health"));
+            var lookup = RelicStacks.lookup(player, ModItems.CRYSTAL_HEART.value(), "heart");
+            var health = lookup.stacking("bonus_health");
+            var totalHealth = health.total().orElse(0D);
 
-            for (var entry : entries.withRank("recuperation")) {
-                var healBonus = Math.max(0D, entry.stat("low_health_heal_bonus"));
+            if (totalHealth <= 0D || incomingHeal <= 0F)
+                return;
 
-                if (healBonus <= 0D || incomingHeal <= 0F)
-                    continue;
-
-                var healEnd = Math.min(maxHealth, currentHealth + incomingHeal);
-                var healedInBonusRange = Math.max(0D, healEnd - Math.max(currentHealth, baseHealthThreshold));
-
-                if (healedInBonusRange <= 0D)
-                    continue;
-
-                bonusExtraHeal += healedInBonusRange * healBonus;
-            }
+            var baseHealthThreshold = Math.max(0D, maxHealth - totalHealth);
+            var healedInBonusRange = Math.max(0D, currentHealth + incomingHeal - Math.max(currentHealth, baseHealthThreshold));
+            var bonusExtraHeal = healedInBonusRange * lookup.stacking("low_health_heal_bonus").total().orElse(0D);
 
             if (bonusExtraHeal > 0D)
                 event.setAmount((float) (event.getAmount() + bonusExtraHeal));
-
-            if (entries.isEmpty() || event.getAmount() <= 0F)
-                return;
 
             var healApplied = Math.min(event.getAmount(), Math.max(0F, maxHealth - currentHealth));
 
@@ -298,11 +286,9 @@ public class CrystalHeartItem extends RAWearableRelicItem {
             if (healedInBonusHealth <= 0D)
                 return;
 
-            for (var entry : entries) {
-                var bonusHealth = Math.max(0D, entry.stat("bonus_health"));
-
-                if (bonusHealth > 0D)
-                    entry.addExperience("bonus_health_healed", healedInBonusHealth * bonusHealth / entries.sum("bonus_health"));
+            for (var entry : health.entries()) {
+                if (entry.contribution() > 0D)
+                    entry.source().addExperience("bonus_health_healed", healedInBonusHealth * entry.contribution() / totalHealth);
             }
         }
     }

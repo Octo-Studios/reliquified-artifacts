@@ -1,11 +1,11 @@
 package it.hurts.shatterbyte.reliquified_artifacts.items.necklace;
 
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -14,12 +14,12 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.item.ItemStack;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
@@ -35,21 +35,31 @@ public class CrossNecklaceItem extends RAWearableRelicItem {
                                 .rankModifier(3, "smite")
                                 .rankModifier(5, "salvation")
                                 .stat(AbilityStatTemplate.builder("invulnerability")
+                                        .stacking(StatStackingType.BEST)
                                         .initialValue(0.05D, 0.1D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.99985D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("fire_duration")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("holy_fire").isEnabled())
+                                                .build())
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 30.0075D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("undead_damage")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("smite").isEnabled())
+                                                .build())
                                         .initialValue(0.1D, 0.25D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 2.49963D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("survival_chance")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("salvation").isEnabled())
+                                                .build())
                                         .initialValue(0.05D, 0.1D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.25015D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
@@ -105,30 +115,9 @@ public class CrossNecklaceItem extends RAWearableRelicItem {
             if (event.getNewDamage() < lethalThreshold)
                 return;
 
-            var chance = 0D;
-            CrossNecklaceItem salvationRelic = null;
-            ItemStack salvationStack = ItemStack.EMPTY;
+            var best = RelicStacks.forStat(entity, ModItems.CROSS_NECKLACE.value(), "protection", "survival_chance").best(entry -> entry.stat("survival_chance"));
 
-            for (var stack : EntityUtils.findEquippedCurios(entity, ModItems.CROSS_NECKLACE.value())) {
-                if (!(stack.getItem() instanceof CrossNecklaceItem relic))
-                    continue;
-
-                var relicData = relic.getRelicData(entity, stack);
-                var ability = relicData.getAbilitiesData().getAbilityData("protection");
-
-                if (!ability.canPlayerUse(entity) || !ability.getRankModifierData("salvation").isEnabled())
-                    continue;
-
-                var value = Math.max(0D, Math.min(1D, ability.getStatData("survival_chance").getValue()));
-
-                if (value > chance) {
-                    chance = value;
-                    salvationRelic = relic;
-                    salvationStack = stack;
-                }
-            }
-
-            if (chance <= 0D || entity.getRandom().nextDouble() > chance)
+            if (best == null || entity.getRandom().nextDouble() > best.value())
                 return;
 
             var originalDamage = event.getNewDamage();
@@ -138,14 +127,10 @@ public class CrossNecklaceItem extends RAWearableRelicItem {
 
             event.setNewDamage(newDamage);
 
-            if (salvationRelic != null) {
-                var relicData = salvationRelic.getRelicData(entity, salvationStack);
-                var ability = relicData.getAbilitiesData().getAbilityData("protection");
+            if (canceledDamage > 0F)
+                best.entry().addExperience("salvation_save", canceledDamage);
 
-                if (canceledDamage > 0F)
-                    relicData.getLevelingData().addExperience("protection", "salvation_save", canceledDamage);
-                ability.getStatisticData().getMetricData("fatal_cancels").addValue(1D);
-            }
+            best.entry().addMetric("fatal_cancels", 1D);
         }
 
         @SubscribeEvent
@@ -156,34 +141,31 @@ public class CrossNecklaceItem extends RAWearableRelicItem {
                 return;
 
             var attacker = event.getSource().getEntity() instanceof LivingEntity living ? living : null;
-            var fireSeconds = 0F;
-            var entries = RelicStackingUtils.stacks(entity, ModItems.CROSS_NECKLACE.value(), "protection");
+            var lookup = RelicStacks.lookup(entity, ModItems.CROSS_NECKLACE.value(), "protection");
+            var invulnerability = lookup.forStat("invulnerability").best(entry -> entry.stat("invulnerability"));
 
-            for (var entry : entries) {
-                entry.addExperience("damage_taken", 1D);
-
-                var invulnerabilitySeconds = Math.max(0D, entry.stat("invulnerability"));
-                var invulnerabilityTicks = Math.max(0, (int) MathUtils.round(invulnerabilitySeconds * 20D, 0));
-
-                if (invulnerabilityTicks > 0)
-                    entry.addMetric("invulnerability_time", invulnerabilitySeconds);
-
-                if (attacker != null && attacker.isInvertedHealAndHarm() && entry.rank("holy_fire"))
-                    fireSeconds += (float) Math.max(0D, entry.stat("fire_duration"));
+            if (invulnerability != null) {
+                invulnerability.entry().addExperience("damage_taken", 1D);
+                invulnerability.entry().addMetric("invulnerability_time", invulnerability.value());
             }
 
-            if (attacker != null && fireSeconds > 0F) {
-                attacker.igniteForSeconds(fireSeconds);
+            if (attacker == null || !attacker.isInvertedHealAndHarm())
+                return;
 
-                for (var entry : entries.withRank("holy_fire")) {
-                    var seconds = Math.max(0D, entry.stat("fire_duration"));
+            var fire = lookup.stacking("fire_duration");
+            var seconds = fire.total().orElse(0D);
 
-                    if (seconds <= 0D)
-                        continue;
+            if (seconds <= 0D)
+                return;
 
-                    entry.addExperience("holy_fire_ignite", 1D);
-                    entry.addMetric("holy_fire_duration", seconds);
-                }
+            attacker.igniteForSeconds((float) seconds);
+
+            for (var entry : fire.entries()) {
+                if (entry.contribution() <= 0D)
+                    continue;
+
+                entry.source().addExperience("holy_fire_ignite", 1D);
+                entry.source().addMetric("holy_fire_duration", entry.contribution());
             }
         }
 
@@ -194,10 +176,8 @@ public class CrossNecklaceItem extends RAWearableRelicItem {
             if (entity.level().isClientSide() || event.getAmount() <= 0F)
                 return;
 
-            var bonusTicks = 0;
-
-            for (var entry : RelicStackingUtils.stacks(entity, ModItems.CROSS_NECKLACE.value(), "protection"))
-                bonusTicks += Math.max(0, (int) MathUtils.round(Math.max(0D, entry.stat("invulnerability")) * 20D, 0));
+            var duration = RelicStacks.lookup(entity, ModItems.CROSS_NECKLACE.value(), "protection").stacking("invulnerability").total().orElse(0D);
+            var bonusTicks = (int) Math.round(duration * 20D);
 
             if (bonusTicks <= 0)
                 return;
@@ -217,15 +197,15 @@ public class CrossNecklaceItem extends RAWearableRelicItem {
             var bonus = 0D;
             var baseDamage = event.getAmount();
 
-            for (var entry : RelicStackingUtils.stacks(source, ModItems.CROSS_NECKLACE.value(), "protection").withRank("smite")) {
-                entry.addExperience("smite_hit", 1D);
-
-                var value = Math.max(0D, Math.min(1D, entry.stat("undead_damage")));
+            for (var entry : RelicStacks.of(source, ModItems.CROSS_NECKLACE.value(), "protection").withRank("smite")) {
+                var value = Math.max(0D, entry.stackedStat("undead_damage"));
 
                 bonus += value;
 
-                if (value > 0D)
+                if (value > 0D) {
+                    entry.addExperience("smite_hit", 1D);
                     entry.addMetric("smite_bonus_damage", baseDamage * value);
+                }
             }
 
             if (bonus <= 0D)

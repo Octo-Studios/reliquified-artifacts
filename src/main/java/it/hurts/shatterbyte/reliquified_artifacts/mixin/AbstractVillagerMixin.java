@@ -2,7 +2,7 @@ package it.hurts.shatterbyte.reliquified_artifacts.mixin;
 
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.items.hat.VillagerHatItem;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.trading.MerchantOffer;
@@ -25,8 +25,8 @@ public abstract class AbstractVillagerMixin {
             return;
         }
 
-        for (var entry : RelicStackingUtils.stacks(player, ModItems.VILLAGER_HAT.value(), "trade_surge").withRank("preserve")) {
-            var chance = Math.max(0D, Math.min(1D, entry.stat("preserve_chance")));
+        for (var entry : RelicStacks.lookup(player, ModItems.VILLAGER_HAT.value(), "trade_surge").stacking("preserve_chance").entries()) {
+            var chance = entry.contribution();
 
             if (chance > 0D && player.getRandom().nextDouble() < chance) {
                 VillagerHatItem.onTradePreserved(player, entry.stack());

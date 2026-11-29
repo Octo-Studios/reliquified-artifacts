@@ -13,9 +13,12 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -37,21 +40,28 @@ public class FeralClawsItem extends RAWearableRelicItem {
                                 .rankModifier(3, "linger")
                                 .rankModifier(5, "rend")
                                 .stat(AbilityStatTemplate.builder("window")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(1D, 2.5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 5.0025D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("max_charges")
+                                        .stacking(StatStackingType.PARALLEL)
+                                        .rounding(Math::round)
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 25.0025D)
                                         .formatValue(value -> (int) MathUtils.round(value, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("attack_speed_per_charge")
+                                        .stacking(StatStackingType.MULTIPLICATIVE)
                                         .initialValue(0.025D, 0.05D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.10005D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("invulnerability_reduction")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.SEQUENTIAL)
+                                                .condition(ability -> ability.getRankModifierData("rend").isEnabled())
+                                                .build())
                                         .initialValue(0.05D, 0.1D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.25015D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
@@ -127,7 +137,7 @@ public class FeralClawsItem extends RAWearableRelicItem {
             return;
         }
 
-        var bonus = Math.max(0D, ability.getStatData("attack_speed_per_charge").getValue()) * charges;
+        var bonus = Math.max(0D, ability.getStatData("attack_speed_per_charge").getStackedValue()) * charges;
 
         if (bonus <= 0D)
             EntityUtils.removeAttribute(slotContext, stack, Attributes.ATTACK_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
@@ -244,20 +254,7 @@ public class FeralClawsItem extends RAWearableRelicItem {
             if (!(event.getSource().getEntity() instanceof Player player) || event.getSource().getDirectEntity() != player || player.level().isClientSide() || event.getEntity() == player || event.getNewDamage() <= 0F)
                 return;
 
-            var reduction = 0D;
-
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.FERAL_CLAWS.value())) {
-                if (!(stack.getItem() instanceof FeralClawsItem relic))
-                    continue;
-
-                var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("feral");
-
-                if (!ability.canPlayerUse(player) || !ability.getRankModifierData("rend").isEnabled())
-                    continue;
-
-                var value = Math.max(0D, Math.min(1D, ability.getStatData("invulnerability_reduction").getValue()));
-                reduction = Math.min(1D, reduction + value);
-            }
+            var reduction = RelicStacks.lookup(player, ModItems.FERAL_CLAWS.value(), "feral").stacking("invulnerability_reduction").total().orElse(0D);
 
             if (reduction <= 0D)
                 return;

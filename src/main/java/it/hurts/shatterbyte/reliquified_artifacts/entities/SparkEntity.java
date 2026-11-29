@@ -116,19 +116,14 @@ public class SparkEntity extends ThrowableProjectile implements ITargetableEntit
             if (target.hurt(getCommandSenderWorld().damageSources().mobProjectile(this, player), getDamage())) {
                 var dealtDamage = Math.max(0F, beforeHealth - target.getHealth()) + Math.max(0F, beforeAbsorption - target.getAbsorptionAmount());
 
-                FireGauntletItem.awardSparkHitProgress(player, ItemStack.EMPTY, dealtDamage);
+                var source = FireGauntletItem.resolveEffectSource(player, getRelicStack(), "flame");
+
+                FireGauntletItem.awardSparkHitProgress(player, source, dealtDamage);
 
                 var fireDuration = Math.max(0F, getFireDuration());
 
-                if (fireDuration <= 0F && getRelicStack().getItem() instanceof FireGauntletItem relic) {
-                    var ability = relic.getRelicData(player, getRelicStack()).getAbilitiesData().getAbilityData("flame");
-
-                    if (ability.canPlayerUse(player))
-                        fireDuration = (float) Math.max(0D, ability.getStatData("spark_fire_duration").getValue());
-                }
-
                 if (fireDuration > 0F && FireGauntletItem.igniteFromGauntlet(target, player, fireDuration))
-                    FireGauntletItem.awardSparkIgniteProgress(player);
+                    FireGauntletItem.awardIgniteProgress(player, source);
             }
         }
 
@@ -162,6 +157,9 @@ public class SparkEntity extends ThrowableProjectile implements ITargetableEntit
     }
 
     public void setRelicStack(ItemStack stack) {
+        if (!stack.isEmpty())
+            FireGauntletItem.getOrCreateEffectSourceId(stack);
+
         this.getEntityData().set(RELIC_STACK, stack);
     }
 
@@ -173,7 +171,7 @@ public class SparkEntity extends ThrowableProjectile implements ITargetableEntit
     public void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
 
-        tag.put("relic_stack", getRelicStack().save(this.registryAccess()));
+        tag.put("relic_stack", getRelicStack().saveOptional(this.registryAccess()));
         tag.putFloat("damage", getDamage());
         tag.putFloat("fire_duration", getFireDuration());
         tag.putBoolean("flawless", isFlawless());

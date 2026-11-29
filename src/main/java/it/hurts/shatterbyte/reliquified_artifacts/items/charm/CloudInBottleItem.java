@@ -19,7 +19,11 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
+import it.hurts.sskirillss.relics.api.relics.data.AbilityData;
+import it.hurts.sskirillss.relics.api.relic_containers.RelicContainer;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.api.relics.synergies.SynergyTemplate;
 import it.hurts.sskirillss.relics.api.relics.synergies.conditions.AbilityConditionTemplate;
 import it.hurts.sskirillss.relics.api.relics.synergies.conditions.RelicConditionTemplate;
@@ -28,10 +32,12 @@ import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.network.NetworkHandler;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import artifacts.registry.ModSoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -39,6 +45,9 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import top.theillusivec4.curios.api.SlotContext;
+
+import java.util.Comparator;
+import java.util.List;
 
 public class CloudInBottleItem extends RAWearableRelicItem {
 
@@ -51,16 +60,24 @@ public class CloudInBottleItem extends RAWearableRelicItem {
                                 .rankModifier(3, "updraft")
                                 .rankModifier(5, "combat_recovery")
                                 .stat(AbilityStatTemplate.builder("count")
+                                        .stacking(StatStackingType.ADDITIVE)
+                                        .rounding(Math::round)
                                         .initialValue(1D, 3D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.0035D)
                                         .formatValue(value -> (int) MathUtils.round(value, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("slow_fall_duration")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("slow_fall").isEnabled())
+                                                .build())
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.005D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("updraft_bonus")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("updraft").isEnabled())
+                                                .build())
                                         .initialValue(0.25D, 0.5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 2.50025D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
@@ -91,6 +108,7 @@ public class CloudInBottleItem extends RAWearableRelicItem {
                                 .build())
                         .synergy(SynergyTemplate.builder("cloud_burst")
                                 .stat(SynergyStatTemplate.builder("chance")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .thresholdValue(0.25D, 1D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100, 0))
                                         .build())
@@ -146,17 +164,15 @@ public class CloudInBottleItem extends RAWearableRelicItem {
         } else if (getSlowFallTicks(stack) > 0) {
             setSlowFallTicks(stack, 0);
         }
-
-        var maxJumps = getMaxJumps(player, stack);
-
-        if (getCount(stack) > maxJumps)
-            setCount(stack, maxJumps);
     }
 
     public static ItemStack findAirJumpStack(Player player) {
-        for (var stack : EntityUtils.findEquippedCurios(player, ModItems.CLOUD_IN_A_BOTTLE.value())) {
-            if (stack.getItem() instanceof CloudInBottleItem relic && relic.canAirJump(player, stack))
-                return stack;
+        if (player.onGround() || player.isFallFlying() || player.getAbilities().flying)
+            return ItemStack.EMPTY;
+
+        for (var entry : RelicStacks.lookup(player, ModItems.CLOUD_IN_A_BOTTLE.value(), "jump").stacking("count").entries()) {
+            if (((CloudInBottleItem) entry.source().relic()).getCount(entry.stack()) < entry.contribution())
+                return entry.stack();
         }
 
         return ItemStack.EMPTY;
@@ -192,8 +208,8 @@ public class CloudInBottleItem extends RAWearableRelicItem {
         player.hasImpulse = true;
         player.fallDistance = 0F;
 
-        if (ability.getRankModifierData("updraft").isEnabled() && player.getLookAngle().y > 0.70D) {
-            var bonus = Math.max(0D, ability.getStatData("updraft_bonus").getValue());
+        if (player.getLookAngle().y > 0.70D) {
+            var bonus = ability.getStatData("updraft_bonus").getStackedValue();
             var currentMotion = player.getDeltaMovement();
 
             if (bonus > 0D) {
@@ -206,44 +222,70 @@ public class CloudInBottleItem extends RAWearableRelicItem {
             }
         }
 
-        if (ability.getRankModifierData("slow_fall").isEnabled())
-            setSlowFallTicks(stack, secondsToTicks(ability.getStatData("slow_fall_duration").getValue()));
+        var slowFallTicks = secondsToTicks(ability.getStatData("slow_fall_duration").getStackedValue());
 
-        for (var bunnyStack : EntityUtils.findEquippedCurios(player, ModItems.BUNNY_HOPPERS.value())) {
-            if (bunnyStack.getItem() instanceof BunnyHoppersItem bunny)
-                bunny.armHighJumpFromCloudSynergy(player, bunnyStack);
+        if (slowFallTicks > 0) {
+            var previous = RelicStacks.of(player, this, "jump").withRank("slow_fall").best(entry -> getSlowFallTicks(entry.stack()));
+
+            if (previous == null || slowFallTicks >= previous.value()) {
+                if (previous != null && previous.entry().stack() != stack)
+                    setSlowFallTicks(previous.entry().stack(), 0);
+
+                setSlowFallTicks(stack, slowFallTicks);
+            }
+        }
+
+        var boots = RelicStacks.of(player, ModItems.BUNNY_HOPPERS.value(), "jump").filter(entry ->
+                entry.relicData().getAbilitiesData().getSynergyData("cloud_jump") != null).getController();
+
+        if (boots != null) {
+            var kits = boots.relicData().getAbilitiesData().getSynergyData("cloud_jump").getPairing().kits();
+            var index = synergyPartners(player, ModItems.CLOUD_IN_A_BOTTLE.value(), "jump").indexOf(stack);
+
+            if (index >= 0 && index < kits.size()) {
+                var pairedBoots = kits.get(index).stack();
+
+                ((BunnyHoppersItem) pairedBoots.getItem()).armHighJumpFromCloudSynergy(player, pairedBoots);
+            }
         }
 
         if (!player.level().isClientSide()) {
-            var abilities = this.getRelicData(player, stack).getAbilitiesData();
-            var synergy = abilities.getSynergyData("cloud_burst");
+            var synergy = relicData.getAbilitiesData().getSynergyData("cloud_burst");
+            var pairing = synergy == null ? null : synergy.getPairing();
+            var kit = pairing == null ? null : pairing.kit(stack);
 
-            if (synergy.isEnabled() && synergy.isEnabled()) {
-                var whoopeeStack = EntityUtils.findEquippedCurio(player, ModItems.WHOOPEE_CUSHION.value());
+            if (kit != null) {
+                var cushions = synergyPartners(player, ModItems.WHOOPEE_CUSHION.value(), "push");
+                var index = pairing.kits().indexOf(kit);
+                var activated = false;
 
-                if (whoopeeStack.getItem() instanceof WhoopeeCushionItem whoopee) {
-                    var chance = Math.max(0D, Math.min(1D, synergy.getStatData("chance").getValue()));
-                    var triggerWhoopee = chance > 0D && player.getRandom().nextDouble() <= chance;
-                    var activated = false;
+                if (index < cushions.size() && player.getRandom().nextDouble() < synergy.getStatData("chance").getValue(kit)) {
+                    var cushion = cushions.get(index);
 
-                    if (triggerWhoopee)
-                        activated = whoopee.activateFromCloudSynergy(player, whoopeeStack);
-
-                    if (!activated) {
-                        player.level().playSound(null, player.getX(), player.getY(), player.getZ(), ModSoundEvents.FART, SoundSource.PLAYERS, 1F,
-                                0.9F + player.getRandom().nextFloat() * 0.2F);
-                    }
+                    activated = ((WhoopeeCushionItem) cushion.getItem()).activateFromCloudSynergy(player, cushion);
                 }
+
+                if (!activated)
+                    player.level().playSound(null, player.getX(), player.getY(), player.getZ(), ModSoundEvents.FART, SoundSource.PLAYERS, 1F,
+                            0.9F + player.getRandom().nextFloat() * 0.2F);
             }
         }
 
         return true;
     }
 
+    private static List<ItemStack> synergyPartners(Player player, Item item, String ability) {
+        return RelicContainer.find(player, List.of(RelicsRelicContainers.CURIOS.get()), stack -> stack.is(item)).stream()
+                .map(stack -> ((IRelicItem) item).getRelicData(player, stack).getAbilitiesData().getAbilityData(ability))
+                .filter(data -> data != null && data.isAvailable() && !data.getMode().equals("disabled"))
+                .sorted(Comparator.comparingDouble(AbilityData::getOverallProgress).reversed())
+                .map(data -> data.getAbilitiesData().getRelicData().getStack()).toList();
+    }
+
     public int getMaxJumps(Player player, ItemStack stack) {
         var ability = this.getRelicData(player, stack).getAbilitiesData().getAbilityData("jump");
 
-        return Math.max(0, (int) MathUtils.round(ability.getStatData("count").getValue(), 0));
+        return Math.max(0, (int) ability.getStatData("count").getStackedValue());
     }
 
     public void restoreOneJump(ItemStack stack) {
@@ -318,7 +360,7 @@ public class CloudInBottleItem extends RAWearableRelicItem {
             if (!relic.performAirJump(player, stack))
                 return;
 
-            NetworkHandler.sendToServer(new DoubleJumpPacket(relic.getRelicData(player, stack).getAbilitiesData().getSynergyData("cloud_burst").isEnabled()));
+            NetworkHandler.sendToServer(new DoubleJumpPacket());
         }
     }
 

@@ -3,10 +3,8 @@ package it.hurts.shatterbyte.reliquified_artifacts.items.hat;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModAttributes;
-import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
 import it.hurts.sskirillss.relics.utils.RelicStacks;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -15,12 +13,12 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
-import it.hurts.sskirillss.relics.items.relics.base.data.RelicAttributeModifier;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -28,12 +26,9 @@ import net.minecraft.world.item.UseAnim;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.living.LivingEntityUseItemEvent;
-import org.jetbrains.annotations.Nullable;
 import top.theillusivec4.curios.api.SlotContext;
 
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -47,21 +42,33 @@ public class DrinkingHatItem extends RAWearableRelicItem {
                                 .rankModifier(3, "nutrition")
                                 .rankModifier(5, "healing")
                                 .stat(AbilityStatTemplate.builder("speed")
+                                        .stacking(StatStackingType.MULTIPLICATIVE)
                                         .initialValue(0.25D, 0.5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 2.50025D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("hunger")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("nutrition").isEnabled())
+                                                .build())
+                                        .rounding(Math::round)
                                         .initialValue(1D, 3D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.0035D)
                                         .formatValue(value -> (int) MathUtils.round(value, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("health")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("healing").isEnabled())
+                                                .build())
                                         .initialValue(2.5D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 19.9975D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("air")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("breathing").isEnabled())
+                                                .build())
+                                        .rounding(Math::round)
                                         .initialValue(25D, 75D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 250.0875D)
                                         .formatValue(value -> (int) MathUtils.round(value, 0))
@@ -107,25 +114,24 @@ public class DrinkingHatItem extends RAWearableRelicItem {
     }
 
     @Override
-    public @Nullable RelicAttributeModifier getRelicAttributeModifiers(LivingEntity entity, ItemStack stack) {
-        var ability = this.getRelicData(entity, stack).getAbilitiesData().getAbilityData("drinking");
+    public void curioTick(SlotContext slotContext, ItemStack stack) {
+        var entity = slotContext.entity();
 
-        if (!ability.canPlayerUse(entity))
-            return null;
+        if (entity.level().isClientSide())
+            return;
 
-        var speed = Math.max(0D, ability.getStatData("speed").getValue());
+        var ability = getRelicData(entity, stack).getAbilitiesData().getAbilityData("drinking");
+        var speed = (float) ability.getStatData("speed").getStackedValue();
 
-        if (speed <= 0D)
-            return null;
-
-        return RelicAttributeModifier.builder()
-                .attribute(new RelicAttributeModifier.Modifier(ModAttributes.DRINKING_SPEED, (float) speed, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL))
-                .build();
+        if (speed > 0F)
+            EntityUtils.resetAttribute(slotContext, stack, ModAttributes.DRINKING_SPEED, speed, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+        else
+            EntityUtils.removeAttribute(slotContext, stack, ModAttributes.DRINKING_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
     }
 
     @Override
     public void onUnequip(SlotContext slotContext, ItemStack newStack, ItemStack stack) {
-        if (!(slotContext.entity() instanceof Player player) || newStack.getItem() == stack.getItem())
+        if (slotContext.entity().level().isClientSide() || newStack.getItem() == stack.getItem())
             return;
 
         EntityUtils.removeAttribute(slotContext, stack, ModAttributes.DRINKING_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
@@ -135,13 +141,8 @@ public class DrinkingHatItem extends RAWearableRelicItem {
     public static class HatEvents {
         private static final Map<UUID, Long> DRINK_START_TICKS = new HashMap<>();
 
-        private static List<RelicStacks.Entry> getEquippedDrinkingHats(Player player) {
-            var entries = new ArrayList<RelicStacks.Entry>();
-
-            RelicStackingUtils.stacks(player, ModItems.PLASTIC_DRINKING_HAT.value(), "drinking").forEach(entries::add);
-            RelicStackingUtils.stacks(player, ModItems.NOVELTY_DRINKING_HAT.value(), "drinking").forEach(entries::add);
-
-            return entries;
+        private static RelicStacks getEquippedDrinkingHats(Player player) {
+            return RelicStacks.lookup(player, stack -> stack.getItem() instanceof DrinkingHatItem, "drinking").active(ability -> true);
         }
 
         @SubscribeEvent
@@ -190,7 +191,7 @@ public class DrinkingHatItem extends RAWearableRelicItem {
             }
 
             if (ability.getRankModifierData("breathing").isEnabled()) {
-                var air = Math.max(0, (int) MathUtils.round(ability.getStatData("air").getValue(), 0));
+                var air = Math.max(0, (int) MathUtils.round(ability.getStatData("air").getStackedValue(), 0));
 
                 if (air > 0) {
                     var beforeAir = player.getAirSupply();
@@ -209,7 +210,7 @@ public class DrinkingHatItem extends RAWearableRelicItem {
             }
 
             if (ability.getRankModifierData("nutrition").isEnabled()) {
-                var hunger = Math.max(0, (int) MathUtils.round(ability.getStatData("hunger").getValue(), 0));
+                var hunger = Math.max(0, (int) MathUtils.round(ability.getStatData("hunger").getStackedValue(), 0));
 
                 if (hunger > 0) {
                     var beforeFood = player.getFoodData().getFoodLevel();
@@ -226,7 +227,7 @@ public class DrinkingHatItem extends RAWearableRelicItem {
             }
 
             if (ability.getRankModifierData("healing").isEnabled()) {
-                var heal = (float) Math.max(0D, ability.getStatData("health").getValue());
+                var heal = (float) Math.max(0D, ability.getStatData("health").getStackedValue());
 
                 if (heal > 0F) {
                     var beforeHealth = player.getHealth();

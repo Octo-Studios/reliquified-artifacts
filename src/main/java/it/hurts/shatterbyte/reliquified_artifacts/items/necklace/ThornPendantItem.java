@@ -1,11 +1,11 @@
 package it.hurts.shatterbyte.reliquified_artifacts.items.necklace;
 
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -14,9 +14,10 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.effect.MobEffectInstance;
@@ -26,6 +27,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.common.NeoForgeMod;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
+
 
 public class ThornPendantItem extends RAWearableRelicItem {
     @Override
@@ -37,21 +39,32 @@ public class ThornPendantItem extends RAWearableRelicItem {
                                 .rankModifier(3, "damage")
                                 .rankModifier(5, "resistance")
                                 .stat(AbilityStatTemplate.builder("reflect_damage")
+                                        .stacking(StatStackingType.ADDITIVE)
                                         .initialValue(0.1D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.00048D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("poison_duration")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("poison").isEnabled())
+                                                .build())
                                         .initialValue(1D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 30.0075D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("poison_level")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("poison").isEnabled())
+                                                .build())
+                                        .rounding(Math::round)
                                         .initialValue(1D, 1D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 5.0005D)
                                         .formatValue(value -> (int) MathUtils.round(value, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("poisoned_damage_bonus")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("damage").isEnabled())
+                                                .build())
                                         .initialValue(0.1D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.00048D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
@@ -103,56 +116,30 @@ public class ThornPendantItem extends RAWearableRelicItem {
                 return;
 
             var attacker = event.getSource().getEntity() instanceof LivingEntity living && living != entity ? living : null;
-            var poisonImmune = false;
+            var lookup = RelicStacks.lookup(entity, ModItems.THORN_PENDANT.value(), "poison");
+            var reflection = lookup.stacking("reflect_damage");
+            var reflectedDamage = (float) (event.getAmount() * reflection.total().orElse(0D));
 
-            for (var stack : EntityUtils.findEquippedCurios(entity, ModItems.THORN_PENDANT.value())) {
-                if (!(stack.getItem() instanceof ThornPendantItem relic))
-                    continue;
+            if (attacker != null && reflectedDamage > 0F && attacker.hurt(entity.damageSources().thorns(entity), reflectedDamage)) {
+                for (var entry : reflection.entries()) {
+                    if (entry.contribution() > 0D) {
+                        entry.source().addExperience("reflect_proc", 1D);
+                        entry.source().addMetric("procs", 1D);
+                    }
+                }
 
-                var relicData = relic.getRelicData(entity, stack);
-                var ability = relicData.getAbilitiesData().getAbilityData("poison");
+                var duration = lookup.stacking("poison_duration");
+                var ticks = (int) Math.round(duration.total().orElse(0D) * 20D);
+                var level = (int) lookup.stacking("poison_level").total().orElse(0D);
 
-                if (!ability.canPlayerUse(entity))
-                    continue;
-
-                if (ability.getRankModifierData("resistance").isEnabled() && isPoisonDamage(event, entity))
-                    poisonImmune = true;
-
-                if (attacker == null)
-                    continue;
-
-                var reflect = Math.max(0D, Math.min(1D, ability.getStatData("reflect_damage").getValue()));
-
-                if (reflect <= 0D)
-                    continue;
-
-                var reflectedDamage = (float) Math.max(0D, event.getAmount() * reflect);
-
-                if (reflectedDamage <= 0F)
-                    continue;
-
-                var reflected = attacker.hurt(entity.damageSources().thorns(entity), reflectedDamage);
-
-                if (!reflected)
-                    continue;
-
-                relicData.getLevelingData().addExperience("poison", "reflect_proc", 1D);
-                ability.getStatisticData().getMetricData("procs").addValue(1D);
-
-                if (!ability.getRankModifierData("poison").isEnabled())
-                    continue;
-
-                var seconds = Math.max(0D, ability.getStatData("poison_duration").getValue());
-                var ticks = Math.max(1, (int) Math.round(seconds * 20D));
-                var level = Math.max(1, (int) MathUtils.round(ability.getStatData("poison_level").getValue(), 0));
-
-                attacker.addEffect(new MobEffectInstance(MobEffects.POISON, ticks, level - 1, false, true));
-                ability.getStatisticData().getMetricData("poison_duration").addValue(ticks / 20D);
+                if (ticks > 0 && level > 0 && attacker.addEffect(new MobEffectInstance(MobEffects.POISON, ticks, level - 1, false, true))) {
+                    for (var entry : duration.entries())
+                        entry.source().addMetric("poison_duration", entry.contribution());
+                }
             }
 
-            if (poisonImmune) {
+            if (isPoisonDamage(event, entity) && !lookup.active(ability -> ability.getRankModifierData("resistance").isEnabled()).isEmpty()) {
                 event.setAmount(0F);
-
                 event.setCanceled(true);
             }
         }
@@ -167,13 +154,13 @@ public class ThornPendantItem extends RAWearableRelicItem {
 
             var bonus = 0D;
             var baseDamage = event.getAmount();
-            var entries = RelicStackingUtils.stacks(source, ModItems.THORN_PENDANT.value(), "poison");
+            var entries = RelicStacks.of(source, ModItems.THORN_PENDANT.value(), "poison");
 
             for (var entry : entries.withRank("poison"))
                 entry.addExperience("poisoned_hit", 1D);
 
             for (var entry : entries.withRank("damage")) {
-                var value = Math.max(0D, Math.min(1D, entry.stat("poisoned_damage_bonus")));
+                var value = Math.max(0D, entry.stackedStat("poisoned_damage_bonus"));
 
                 if (value <= 0D)
                     continue;

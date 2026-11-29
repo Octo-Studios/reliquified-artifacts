@@ -15,9 +15,13 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStacking;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.DamageTypeTags;
@@ -45,16 +49,21 @@ public class StriderShoesItem extends RAWearableRelicItem {
                                 .rankModifier(3, "free_stride")
                                 .rankModifier(5, "fire_immunity")
                                 .stat(AbilityStatTemplate.builder("speed_penalty")
+                                        .stacking(StatStackingType.BEST)
                                         .initialValue(0.75D, 1D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), -0.001D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("recovery_time")
+                                        .stacking(StatStackingType.BEST)
                                         .initialValue(7.5D, 10D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.97D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("jump_bonus")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.MULTIPLICATIVE)
+                                                .condition(ability -> ability.getRankModifierData("lava_jump").isEnabled())
+                                                .build())
                                         .initialValue(0.15D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.00048D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
@@ -89,7 +98,7 @@ public class StriderShoesItem extends RAWearableRelicItem {
 
         var ability = this.getRelicData(player, stack).getAbilitiesData().getAbilityData("lava_stride");
         var freeStride = ability.getRankModifierData("free_stride").isEnabled();
-        var jumpBonus = ability.getRankModifierData("lava_jump").isEnabled() ? Math.max(0D, Math.min(1D, ability.getStatData("jump_bonus").getValue())) : 0D;
+        var jumpBonus = ability.getRankModifierData("lava_jump").isEnabled() ? Math.max(0D, Math.min(1D, ability.getStatData("jump_bonus").getStackedValue())) : 0D;
 
         if (!ability.canPlayerUse(player)) {
             resetStrideState(slotContext, stack);
@@ -128,11 +137,14 @@ public class StriderShoesItem extends RAWearableRelicItem {
             return;
         }
 
-        var maxRecoveryTicks = Math.max(1, (int) Math.round(Math.max(0D, ability.getStatData("recovery_time").getValue()) * 20D));
+        var lookup = RelicStacks.lookup(player, ModItems.STRIDER_SHOES.value(), "lava_stride");
+        var maxRecoveryTicks = Math.max(1, (int) Math.round(surfaceStat(lookup, player, "recovery_time").total().orElse(0D) * 20D));
         var recoveryTicks = Math.min(maxRecoveryTicks, currentRecoveryTicks + 1);
+
         setRecoveryTicks(stack, recoveryTicks);
 
-        var penalty = Math.max(0D, Math.min(1D, ability.getStatData("speed_penalty").getValue()));
+        var penalties = surfaceStat(lookup, player, "speed_penalty").entries();
+        var penalty = !penalties.isEmpty() && penalties.getFirst().stack() == stack ? Math.clamp(penalties.getFirst().value(), 0D, 1D) : 0D;
         var progress = Math.max(0D, Math.min(1D, (double) recoveryTicks / (double) maxRecoveryTicks));
         var currentPenalty = Math.max(0D, penalty * (1D - progress));
 
@@ -173,6 +185,12 @@ public class StriderShoesItem extends RAWearableRelicItem {
 
     private void setRecoveryTicks(ItemStack stack, int ticks) {
         stack.set(RADataComponent.STRIDER_SHOES_RECOVERY_TICKS.get(), Math.max(0, ticks));
+    }
+
+    private static StatStacking<RelicStacks.Entry> surfaceStat(RelicStacks.Lookup lookup, Player player, String stat) {
+        var copies = lookup.forStat(stat).filter(entry -> player.isShiftKeyDown() || entry.rank("free_stride"));
+
+        return StatStacking.fromParticipants(copies, stat);
     }
 
     private static boolean isStrideActive(Player player, boolean freeStride) {
@@ -230,31 +248,15 @@ public class StriderShoesItem extends RAWearableRelicItem {
                 if (!player.isAlive() || player.isSpectator())
                     continue;
 
-                StriderShoesItem activeRelic = null;
-                ItemStack activeStack = ItemStack.EMPTY;
+                var lookup = RelicStacks.lookup(player, ModItems.STRIDER_SHOES.value(), "lava_stride");
+                var sources = surfaceStat(lookup, player, "speed_penalty").entries();
 
-                for (var stack : EntityUtils.findEquippedCurios(player, ModItems.STRIDER_SHOES.value())) {
-                    if (!(stack.getItem() instanceof StriderShoesItem relic))
-                        continue;
-
-                    var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("lava_stride");
-
-                    if (!ability.canPlayerUse(player))
-                        continue;
-
-                    if (!isStrideActive(player, ability.getRankModifierData("free_stride").isEnabled()))
-                        continue;
-
-                    activeRelic = relic;
-                    activeStack = stack;
-                    break;
-                }
-
-                if (activeRelic == null)
+                if (sources.isEmpty() || !isStrideActive(player, true))
                     continue;
 
-                var relicData = activeRelic.getRelicData(player, activeStack);
-                var ability = relicData.getAbilitiesData().getAbilityData("lava_stride");
+                var source = sources.getFirst().source();
+                var relicData = source.relicData();
+                var ability = source.ability();
 
                 if (player.tickCount % 20 == 0)
                     ability.getStatisticData().getMetricData("surface_time").addValue(1D);
@@ -262,8 +264,7 @@ public class StriderShoesItem extends RAWearableRelicItem {
                 if (player.getKnownMovement().multiply(1D, 0D, 1D).length() <= 1.0E-4D)
                     continue;
 
-                var data = player.getPersistentData();
-                var movingTicks = Math.max(0, data.getInt("reliquified_artifacts_strider_shoes_surface_moving_ticks")) + 1;
+                var movingTicks = source.stack().getOrDefault(RADataComponent.TIME, 0) + 1;
 
                 if (movingTicks >= 100) {
                     var experience = movingTicks / 100;
@@ -272,7 +273,7 @@ public class StriderShoesItem extends RAWearableRelicItem {
                     movingTicks %= 100;
                 }
 
-                data.putInt("reliquified_artifacts_strider_shoes_surface_moving_ticks", movingTicks);
+                source.stack().set(RADataComponent.TIME, movingTicks);
             }
         }
 
@@ -326,7 +327,7 @@ public class StriderShoesItem extends RAWearableRelicItem {
                 if (!isOnLavaSurface(player))
                     continue;
 
-                var jumpBonus = Math.max(0D, Math.min(1D, ability.getStatData("jump_bonus").getValue()));
+                var jumpBonus = Math.max(0D, Math.min(1D, ability.getStatData("jump_bonus").getStackedValue()));
 
                 if (jumpBonus <= 0D)
                     continue;

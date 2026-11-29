@@ -14,7 +14,9 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.api.relics.synergies.SynergyTemplate;
 import it.hurts.sskirillss.relics.api.relics.synergies.conditions.AbilityConditionTemplate;
 import it.hurts.sskirillss.relics.api.relics.synergies.conditions.RelicConditionTemplate;
@@ -47,31 +49,45 @@ public class LuckyScarfItem extends RAWearableRelicItem {
                                 .rankModifier(3, "chain")
                                 .rankModifier(5, "vein")
                                 .stat(AbilityStatTemplate.builder("chance")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(0.05D, 0.15D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.75008D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("max_casts")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(1D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 49.9925D)
                                         .formatValue(value -> (int) MathUtils.round(value, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("pity_per_fail")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("pity").isEnabled())
+                                                .build())
                                         .initialValue(0.01D, 0.05D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.14993D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("chain_max_casts_per_proc")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("chain").isEnabled())
+                                                .build())
                                         .initialValue(1D, 3D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.0035D)
                                         .formatValue(value -> (int) MathUtils.round(value, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("vein_efficiency_per_block")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("vein").isEnabled())
+                                                .build())
                                         .initialValue(0.01D, 0.05D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.10005D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("chain_max_bonus_casts")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("chain").isEnabled())
+                                                .build())
                                         .initialValue(1D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 25.0025D)
                                         .formatValue(value -> (int) MathUtils.round(value, 0))
@@ -87,6 +103,8 @@ public class LuckyScarfItem extends RAWearableRelicItem {
                                 .build())
                         .synergy(SynergyTemplate.builder("chest_mastery")
                                 .stat(SynergyStatTemplate.builder("amplifier")
+                                        .stacking(StatStackingType.BEST)
+                                        .rounding(Math::round)
                                         .thresholdValue(0D, 49D)
                                         .formatValue(value -> (int) MathUtils.round(value + 1, 0))
                                         .build())
@@ -119,12 +137,16 @@ public class LuckyScarfItem extends RAWearableRelicItem {
 
         var synergy = abilities.getSynergyData("chest_mastery");
 
-        if (!synergy.isEnabled() || !synergy.isEnabled())
+        if (synergy == null)
             return;
 
-        var amplifier = Math.max(0, (int) MathUtils.round(synergy.getStatData("amplifier").getValue(), 0));
+        var pairing = synergy.getPairing();
 
-        player.addEffect(new MobEffectInstance(MobEffects.LUCK, 40, amplifier, false, false));
+        if (pairing.kits().isEmpty() || pairing.kits().getFirst().stack() != stack)
+            return;
+
+        synergy.getStatData("amplifier").getStacking(pairing).total().ifPresent(amplifier ->
+                player.addEffect(new MobEffectInstance(MobEffects.LUCK, 40, (int) amplifier, false, false)));
     }
 
     @Override

@@ -1,12 +1,12 @@
 package it.hurts.shatterbyte.reliquified_artifacts.items.hat;
 
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -15,7 +15,9 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.core.BlockPos;
@@ -34,12 +36,8 @@ import net.neoforged.neoforge.client.event.ViewportEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import top.theillusivec4.curios.api.SlotContext;
 
-import java.util.HashMap;
-import java.util.Map;
-import java.util.UUID;
 
 public class SnorkelItem extends RAWearableRelicItem {
-    private static final Map<UUID, Integer> LAST_UNDERWATER_AIR = new HashMap<>();
 
     @Override
     public RelicTemplate constructDefaultRelicTemplate() {
@@ -50,16 +48,24 @@ public class SnorkelItem extends RAWearableRelicItem {
                                 .rankModifier(3, "reserve")
                                 .rankModifier(5, "resistance")
                                 .stat(AbilityStatTemplate.builder("water_depth")
+                                        .stacking(StatStackingType.BEST)
+                                        .rounding(Math::round)
                                         .initialValue(1D, 3D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 15.0015D)
                                         .formatValue(value -> (int) MathUtils.round(value, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("reserve_duration")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("reserve").isEnabled())
+                                                .build())
                                         .initialValue(5D, 10D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 60.015D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("drowning_resistance")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("resistance").isEnabled())
+                                                .build())
                                         .initialValue(0.05D, 0.25D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.50025D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
@@ -98,96 +104,76 @@ public class SnorkelItem extends RAWearableRelicItem {
         if (!(entity instanceof Player player) || player.level().isClientSide())
             return;
 
-        var relicData = this.getRelicData(player, stack);
-        var ability = relicData.getAbilitiesData().getAbilityData("snorkeling");
-        var playerId = player.getUUID();
+        var lookup = RelicStacks.lookup(player, this, "snorkeling");
+        var depth = lookup.forStat("water_depth").best(entry -> entry.stat("water_depth"));
+
+        if (depth == null)
+            return;
+
         var underwater = player.isEyeInFluid(FluidTags.WATER);
-        var previousAir = LAST_UNDERWATER_AIR.get(playerId);
+        var safe = isSafeBreathingHeight(player, (int) depth.value());
 
-        if (!ability.canPlayerUse(player)) {
-            LAST_UNDERWATER_AIR.remove(playerId);
-            return;
-        }
-
-        var entries = RelicStackingUtils.stacks(player, ModItems.SNORKEL.value(), "snorkeling");
-
-        if (!entries.isController(stack))
-            return;
-
-        var maxWaterDepth = Math.max(0, (int) MathUtils.round(entries.sum("water_depth"), 0));
-        var isSafeHeight = isSafeBreathingHeight(player, maxWaterDepth);
-
-        if (isSafeHeight) {
+        if (safe && isReserveTriggered(stack))
             setReserveTriggered(stack, false);
 
-            if (underwater && player.tickCount % 20 == 0)
-                ability.getStatisticData().getMetricData("safe_underwater_duration").addValue(1D);
-
-            if (underwater && player.getAirSupply() < player.getMaxAirSupply())
-                player.setAirSupply(Math.min(player.getAirSupply() + 4, player.getMaxAirSupply()));
-
+        if (depth.entry().stack() == stack) {
             if (underwater) {
-                var spentBubbles = getSpentBubbles(previousAir, player.getAirSupply(), player.getMaxAirSupply());
+                if (safe) {
+                    player.setAirSupply(Math.min(player.getAirSupply() + 4, player.getMaxAirSupply()));
 
-                if (spentBubbles > 0)
-                    relicData.getLevelingData().addExperience("snorkeling", "air_spent", spentBubbles);
+                    if (player.tickCount % 20 == 0)
+                        depth.entry().addMetric("safe_underwater_duration", 1D);
+                }
 
-                LAST_UNDERWATER_AIR.put(playerId, player.getAirSupply());
+                var air = player.getAirSupply();
+                var previous = stack.getOrDefault(RADataComponent.COUNT, air);
+                var spent = getAirBubbleCount(previous, player.getMaxAirSupply()) - getAirBubbleCount(air, player.getMaxAirSupply());
+
+                if (spent > 0)
+                    depth.entry().addExperience("air_spent", spent);
+
+                stack.set(RADataComponent.COUNT, air);
             } else {
-                LAST_UNDERWATER_AIR.remove(playerId);
+                stack.remove(RADataComponent.COUNT);
             }
-
-            return;
-        }
-
-        if (!ability.getRankModifierData("reserve").isEnabled() || isReserveTriggered(stack)) {
-            if (underwater) {
-                var spentBubbles = getSpentBubbles(previousAir, player.getAirSupply(), player.getMaxAirSupply());
-
-                if (spentBubbles > 0)
-                    relicData.getLevelingData().addExperience("snorkeling", "air_spent", spentBubbles);
-
-                LAST_UNDERWATER_AIR.put(playerId, player.getAirSupply());
-            } else {
-                LAST_UNDERWATER_AIR.remove(playerId);
-            }
-
-            return;
-        }
-
-        var durationTicks = getReserveDurationTicks(player);
-
-        if (durationTicks > 0) {
-            var beforeEffect = player.getEffect(MobEffects.WATER_BREATHING);
-            var hadWaterBreathing = beforeEffect != null;
-            var beforeDuration = beforeEffect != null ? beforeEffect.getDuration() : 0;
-
-            player.addEffect(new MobEffectInstance(MobEffects.WATER_BREATHING, durationTicks, 0, false, false));
-
-            var afterEffect = player.getEffect(MobEffects.WATER_BREATHING);
-            var afterDuration = afterEffect != null ? afterEffect.getDuration() : 0;
-            var gainedTicks = Math.max(0, afterDuration - beforeDuration);
-
-            if (gainedTicks > 0)
-                ability.getStatisticData().getMetricData("reserve_breathing_duration").addValue(gainedTicks / 20D);
-
-            if (!hadWaterBreathing && afterDuration > 0)
-                relicData.getLevelingData().addExperience("snorkeling", "reserve_unique", 1D);
-        }
-
-        setReserveTriggered(stack, true);
-
-        if (underwater) {
-            var spentBubbles = getSpentBubbles(previousAir, player.getAirSupply(), player.getMaxAirSupply());
-
-            if (spentBubbles > 0)
-                relicData.getLevelingData().addExperience("snorkeling", "air_spent", spentBubbles);
-
-            LAST_UNDERWATER_AIR.put(playerId, player.getAirSupply());
         } else {
-            LAST_UNDERWATER_AIR.remove(playerId);
+            stack.remove(RADataComponent.COUNT);
         }
+
+        if (safe || isReserveTriggered(stack))
+            return;
+
+        var reserve = lookup.forStat("reserve_duration").best(entry -> entry.stat("reserve_duration"));
+
+        if (reserve == null || reserve.entry().stack() != stack)
+            return;
+
+        var duration = (int) Math.round(reserve.value() * 20D);
+        var previous = player.getEffect(MobEffects.WATER_BREATHING);
+        var previousDuration = previous == null ? 0 : previous.getDuration();
+
+        if (duration > 0 && player.addEffect(new MobEffectInstance(MobEffects.WATER_BREATHING, duration, 0, false, false))) {
+            var gained = player.getEffect(MobEffects.WATER_BREATHING).getDuration() - previousDuration;
+
+            if (gained > 0)
+                reserve.entry().addMetric("reserve_breathing_duration", gained / 20D);
+
+            if (previous == null)
+                reserve.entry().addExperience("reserve_unique", 1D);
+        }
+
+        for (var entry : lookup.forStat("reserve_duration"))
+            setReserveTriggered(entry.stack(), true);
     }
+
+    @Override
+    public void onUnequip(SlotContext slotContext, ItemStack newStack, ItemStack stack) {
+        super.onUnequip(slotContext, newStack, stack);
+
+        if (stack.getItem() != newStack.getItem())
+            stack.remove(RADataComponent.COUNT);
+    }
+
     private boolean isSafeBreathingHeight(Player player, int maxWaterDepth) {
         if (!player.isEyeInFluid(FluidTags.WATER))
             return true;
@@ -209,12 +195,6 @@ public class SnorkelItem extends RAWearableRelicItem {
         return false;
     }
 
-    private int getReserveDurationTicks(Player player) {
-        var seconds = Math.max(0D, RelicStackingUtils.stacks(player, ModItems.SNORKEL.value(), "snorkeling").withRank("reserve").sum("reserve_duration"));
-
-        return Math.max(0, (int) Math.round(seconds * 20D));
-    }
-
     private static int getAirBubbleCount(int airSupply, int maxAirSupply) {
         if (maxAirSupply <= 0)
             return 0;
@@ -224,15 +204,6 @@ public class SnorkelItem extends RAWearableRelicItem {
         return Math.max(0, airSupply / airPerBubble);
     }
 
-    private static int getSpentBubbles(Integer previousAir, int currentAir, int maxAirSupply) {
-        if (previousAir == null)
-            return 0;
-
-        var previousBubbles = getAirBubbleCount(previousAir, maxAirSupply);
-        var currentBubbles = getAirBubbleCount(currentAir, maxAirSupply);
-
-        return Math.max(0, previousBubbles - currentBubbles);
-    }
     private boolean isReserveTriggered(ItemStack stack) {
         return stack.getOrDefault(RADataComponent.SNORKEL_RESERVE_TRIGGERED.get(), false);
     }
@@ -248,24 +219,20 @@ public class SnorkelItem extends RAWearableRelicItem {
             if (!(event.getEntity() instanceof Player player) || player.level().isClientSide() || !event.getSource().is(DamageTypes.DROWN))
                 return;
 
-            var entries = RelicStackingUtils.stacks(player, ModItems.SNORKEL.value(), "snorkeling").withRank("resistance");
-            var total = entries.sum(entry -> Math.max(0D, Math.min(1D, entry.stat("drowning_resistance"))));
+            var best = RelicStacks.of(player, ModItems.SNORKEL.value(), "snorkeling").withRank("resistance").best(entry -> Math.max(0D, Math.min(1D, entry.stat("drowning_resistance"))));
 
-            if (total <= 0D)
+            if (best == null)
                 return;
 
             var incomingDamage = event.getAmount();
-            var reducedDamage = (float) Math.max(0D, incomingDamage * (1D - Math.min(1D, total)));
+            var reducedDamage = (float) Math.max(0D, incomingDamage * (1D - best.value()));
 
             event.setAmount(reducedDamage);
 
             var preventedDamage = Math.max(0F, incomingDamage - reducedDamage);
 
-            if (preventedDamage <= 0F)
-                return;
-
-            for (var entry : entries)
-                entry.addMetric("drowning_damage_reduced", preventedDamage * Math.max(0D, Math.min(1D, entry.stat("drowning_resistance"))) / total);
+            if (preventedDamage > 0F)
+                best.entry().addMetric("drowning_damage_reduced", preventedDamage);
         }
     }
 
@@ -276,7 +243,7 @@ public class SnorkelItem extends RAWearableRelicItem {
             if (event.getType() != FogType.WATER || !(event.getCamera().getEntity() instanceof Player player))
                 return;
 
-            if (RelicStackingUtils.stacks(player, ModItems.SNORKEL.value(), "snorkeling").withRank("vision").isEmpty())
+            if (RelicStacks.of(player, ModItems.SNORKEL.value(), "snorkeling").withRank("vision").isEmpty())
                 return;
 
             event.setNearPlaneDistance(-8F);

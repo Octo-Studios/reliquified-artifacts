@@ -6,7 +6,6 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -15,11 +14,13 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsMobEffects;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import net.minecraft.util.Mth;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
@@ -36,6 +37,8 @@ import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingHealEvent;
 import top.theillusivec4.curios.api.SlotContext;
 
+import java.util.Comparator;
+
 public class ChorusTotemItem extends RAWearableRelicItem {
     @Override
     public RelicTemplate constructDefaultRelicTemplate() {
@@ -46,31 +49,47 @@ public class ChorusTotemItem extends RAWearableRelicItem {
                                 .rankModifier(3, "disorient")
                                 .rankModifier(5, "vanishing")
                                 .stat(AbilityStatTemplate.builder("cooldown")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(75D, 100D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 33.5D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("regen_boost")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("recovery").isEnabled())
+                                                .build())
                                         .initialValue(0.15D, 0.4D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.52D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("regen_boost_duration")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("recovery").isEnabled())
+                                                .build())
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.005D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("blind_radius")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("disorient").isEnabled())
+                                                .build())
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.005D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("blind_duration")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("disorient").isEnabled())
+                                                .build())
                                         .initialValue(1D, 3D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.0035D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("vanishing_duration")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("vanishing").isEnabled())
+                                                .build())
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.005D)
                                         .formatValue(value -> MathUtils.round(value, 1))
@@ -200,59 +219,57 @@ public class ChorusTotemItem extends RAWearableRelicItem {
 
             var triggerPos = player.position();
 
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.CHORUS_TOTEM.value())) {
-                if (!(stack.getItem() instanceof ChorusTotemItem relic))
-                    continue;
+            var source = RelicStacks.forStat(player, ModItems.CHORUS_TOTEM.value(), "chorus", "cooldown").getEntries().stream()
+                    .filter(entry -> ((ChorusTotemItem) entry.relic()).getCooldownTicks(entry.stack()) == 0)
+                    .min(Comparator.comparingDouble(entry -> entry.stat("cooldown"))).orElse(null);
 
-                var relicData = relic.getRelicData(player, stack);
-                var ability = relicData.getAbilitiesData().getAbilityData("chorus");
+            if (source == null)
+                return;
 
-                if (!ability.canPlayerUse(player) || relic.getCooldownTicks(stack) > 0)
-                    continue;
+            var relic = (ChorusTotemItem) source.relic();
+            var stack = source.stack();
+            var ability = source.ability();
 
-                var disorientedTargets = 0;
+            var disorientedTargets = 0;
 
-                if (ability.getRankModifierData("disorient").isEnabled()) {
-                    var radius = Math.max(0D, ability.getStatData("blind_radius").getValue());
-                    var durationTicks = Math.max(0, (int) secondsToTicks(ability.getStatData("blind_duration").getValue()));
+            if (ability.getRankModifierData("disorient").isEnabled()) {
+                var radius = Math.max(0D, ability.getStatData("blind_radius").getValue());
+                var durationTicks = Math.max(0, (int) secondsToTicks(ability.getStatData("blind_duration").getValue()));
 
-                    disorientedTargets = applyBlindnessAndForget(player, triggerPos, radius, durationTicks);
-                }
+                disorientedTargets = applyBlindnessAndForget(player, triggerPos, radius, durationTicks);
+            }
 
-                var safeDamage = Math.max(0F, lethalThreshold - 1F);
+            var safeDamage = Math.max(0F, lethalThreshold - 1F);
 
-                event.setNewDamage(Math.min(event.getNewDamage(), safeDamage));
-                relic.teleportToSafeLocation(player, triggerPos);
+            event.setNewDamage(Math.min(event.getNewDamage(), safeDamage));
+            relic.teleportToSafeLocation(player, triggerPos);
 
-                var cooldownTicks = Math.max(0, (int) secondsToTicks(ability.getStatData("cooldown").getValue()));
+            var cooldownTicks = Math.max(0, (int) secondsToTicks(ability.getStatData("cooldown").getValue()));
 
-                if (cooldownTicks > 0)
-                    relic.setCooldownTicks(stack, cooldownTicks);
+            if (cooldownTicks > 0)
+                relic.setCooldownTicks(stack, cooldownTicks);
 
-                if (ability.getRankModifierData("recovery").isEnabled()) {
-                    var regenBoostTicks = Math.max(0, (int) secondsToTicks(ability.getStatData("regen_boost_duration").getValue()));
+            if (ability.getRankModifierData("recovery").isEnabled()) {
+                var regenBoostTicks = Math.max(0, (int) secondsToTicks(ability.getStatData("regen_boost_duration").getValue()));
 
-                    relic.setRegenBoostTicks(stack, regenBoostTicks);
-                } else {
-                    relic.setRegenBoostTicks(stack, 0);
-                }
+                relic.setRegenBoostTicks(stack, regenBoostTicks);
+            } else {
+                relic.setRegenBoostTicks(stack, 0);
+            }
 
-                if (ability.getRankModifierData("vanishing").isEnabled()) {
-                    var vanishingTicks = Math.max(0, (int) secondsToTicks(ability.getStatData("vanishing_duration").getValue()));
+            if (ability.getRankModifierData("vanishing").isEnabled()) {
+                var vanishingTicks = Math.max(0, (int) secondsToTicks(ability.getStatData("vanishing_duration").getValue()));
 
-                    if (vanishingTicks > 0)
-                        player.addEffect(new MobEffectInstance(RelicsMobEffects.VANISHING, vanishingTicks, 0, false, false));
-                }
+                if (vanishingTicks > 0)
+                    player.addEffect(new MobEffectInstance(RelicsMobEffects.VANISHING, vanishingTicks, 0, false, false));
+            }
 
-                relicData.getLevelingData().addExperience("chorus", "trigger", 1D);
-                ability.getStatisticData().getMetricData("triggers").addValue(1D);
+            source.addExperience("trigger", 1D);
+            source.addMetric("triggers", 1D);
 
-                if (disorientedTargets > 0) {
-                    relicData.getLevelingData().addExperience("chorus", "disorient_target", disorientedTargets);
-                    ability.getStatisticData().getMetricData("disoriented_targets").addValue(disorientedTargets);
-                }
-
-                break;
+            if (disorientedTargets > 0) {
+                source.addExperience("disorient_target", disorientedTargets);
+                source.addMetric("disoriented_targets", disorientedTargets);
             }
         }
 
@@ -261,27 +278,23 @@ public class ChorusTotemItem extends RAWearableRelicItem {
             if (!(event.getEntity() instanceof Player player) || player.level().isClientSide() || event.getAmount() <= 0F)
                 return;
 
-            var bonus = 0D;
-            var baseHeal = event.getAmount();
-
-            for (var entry : RelicStackingUtils.stacks(player, ModItems.CHORUS_TOTEM.value(), "chorus").withRank("recovery")) {
-                if (((ChorusTotemItem) entry.relic()).getRegenBoostTicks(entry.stack()) <= 0)
-                    continue;
-
-                var value = Math.max(0D, entry.stat("regen_boost"));
-
-                if (value <= 0D)
-                    continue;
-
-                bonus += value;
-
-                entry.addMetric("recovery_healed", baseHeal * value);
-            }
+            var active = RelicStacks.forStat(player, ModItems.CHORUS_TOTEM.value(), "chorus", "regen_boost")
+                    .filter(entry -> ((ChorusTotemItem) entry.relic()).getRegenBoostTicks(entry.stack()) > 0);
+            var bonus = active.sum("regen_boost");
 
             if (bonus <= 0D)
                 return;
 
-            event.setAmount((float) (baseHeal * (1D + bonus)));
+            var baseHeal = event.getAmount();
+            var extra = baseHeal * bonus;
+            var restored = Math.min(extra, Math.max(0F, player.getMaxHealth() - player.getHealth() - baseHeal));
+
+            event.setAmount((float) (baseHeal + extra));
+
+            if (restored > 0D) {
+                for (var entry : active)
+                    entry.addMetric("recovery_healed", restored * entry.stat("regen_boost") / bonus);
+            }
         }
     }
 }

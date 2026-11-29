@@ -6,7 +6,6 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
-import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -15,9 +14,12 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -29,6 +31,8 @@ import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.living.LivingShieldBlockEvent;
 import top.theillusivec4.curios.api.SlotContext;
 
+import java.util.ArrayList;
+
 public class PowerGloveItem extends RAWearableRelicItem {
     @Override
     public RelicTemplate constructDefaultRelicTemplate() {
@@ -39,16 +43,22 @@ public class PowerGloveItem extends RAWearableRelicItem {
                                 .rankModifier(3, "armor_pierce")
                                 .rankModifier(5, "echo_strike")
                                 .stat(AbilityStatTemplate.builder("hits_required")
+                                        .stacking(StatStackingType.PARALLEL)
+                                        .rounding(Math::round)
                                         .initialValue(10D, 7D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 3.0065D)
                                         .formatValue(value -> (int) MathUtils.round(value, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("power_damage_bonus")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(1D, 1.5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 5.00175D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("armor_ignore")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("armor_pierce").isEnabled())
+                                                .build())
                                         .initialValue(0.15D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.00048D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
@@ -132,8 +142,7 @@ public class PowerGloveItem extends RAWearableRelicItem {
             var fullyCharged = player.getAttackStrengthScale(0.5F) >= 1F;
             var damageBonus = 0D;
             var armorIgnore = 0D;
-            var hasPowerStrike = false;
-            var strikeEntries = new java.util.ArrayList<RelicStacks.Entry>();
+            var strikeEntries = new ArrayList<RelicStacks.Entry>();
 
             for (var stack : EntityUtils.findEquippedCurios(player, ModItems.POWER_GLOVE.value())) {
                 if (!(stack.getItem() instanceof PowerGloveItem relic))
@@ -171,7 +180,6 @@ public class PowerGloveItem extends RAWearableRelicItem {
                 if (!powerStrike)
                     continue;
 
-                hasPowerStrike = true;
                 relic.setPowerStrikeActive(stack, true);
 
                 var localDamageBonus = Math.max(0D, ability.getStatData("power_damage_bonus").getValue());
@@ -180,21 +188,16 @@ public class PowerGloveItem extends RAWearableRelicItem {
                 strikeEntries.add(new RelicStacks.Entry(player, stack, relic, ability));
 
                 if (ability.getRankModifierData("armor_pierce").isEnabled())
-                    armorIgnore += Math.max(0D, Math.min(1D, ability.getStatData("armor_ignore").getValue()));
+                    armorIgnore = StatStackingType.combineReductions(armorIgnore, Math.clamp(ability.getStatData("armor_ignore").getValue(), 0D, 1D));
             }
 
-            armorIgnore = Math.min(1D, armorIgnore);
-
-            if (!hasPowerStrike)
+            if (strikeEntries.isEmpty())
                 return;
 
             var baseDamage = event.getAmount();
-            var boostedDamage = baseDamage;
 
-            if (damageBonus > 0D) {
-                boostedDamage = (float) (baseDamage * (1D + damageBonus));
-                event.setAmount((float) boostedDamage);
-            }
+            if (damageBonus > 0D)
+                event.setAmount((float) (baseDamage * (1D + damageBonus)));
 
             for (var entry : strikeEntries) {
                 var local = Math.max(0D, entry.stat("power_damage_bonus"));
@@ -246,8 +249,6 @@ public class PowerGloveItem extends RAWearableRelicItem {
                 return;
 
             var killed = !event.getEntity().isAlive() || event.getEntity().getHealth() <= 0F;
-            var killStatRecorded = false;
-            var killExpRecorded = false;
 
             for (var stack : EntityUtils.findEquippedCurios(player, ModItems.POWER_GLOVE.value())) {
                 if (!(stack.getItem() instanceof PowerGloveItem relic) || !relic.getPowerStrikeActive(stack))
@@ -257,18 +258,12 @@ public class PowerGloveItem extends RAWearableRelicItem {
                 var ability = relicData.getAbilitiesData().getAbilityData("power");
 
                 if (killed && ability.canPlayerUse(player)) {
-                    if (!killStatRecorded) {
-                        ability.getStatisticData().getMetricData("power_strike_kills").addValue(1D);
-                        killStatRecorded = true;
-                    }
+                    ability.getStatisticData().getMetricData("power_strike_kills").addValue(1D);
 
                     if (ability.getRankModifierData("echo_strike").isEnabled()) {
                         relic.setForceNext(stack, true);
 
-                        if (!killExpRecorded) {
-                            relicData.getLevelingData().addExperience("power", "echo_kill", 1D);
-                            killExpRecorded = true;
-                        }
+                        relicData.getLevelingData().addExperience("power", "echo_kill", 1D);
                     }
                 }
 

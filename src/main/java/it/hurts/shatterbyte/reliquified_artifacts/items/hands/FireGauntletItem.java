@@ -1,5 +1,5 @@
 package it.hurts.shatterbyte.reliquified_artifacts.items.hands;
-
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.api.relics.*;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
@@ -12,9 +12,10 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -36,36 +37,56 @@ public class FireGauntletItem extends RAWearableRelicItem {
                                 .rankModifier(3, "spread")
                                 .rankModifier(5, "spark")
                                 .stat(AbilityStatTemplate.builder("fire_duration")
+                                        .stacking(StatStackingType.BEST)
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 30.0075D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("burning_damage_bonus")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("burning_damage").isEnabled())
+                                                .build())
                                         .initialValue(0.15D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.00048D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("spread_radius")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("spread").isEnabled())
+                                                .build())
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 30.0075D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("spread_fire_duration")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("spread").isEnabled())
+                                                .build())
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.005D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("spark_count")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("spark").isEnabled())
+                                                .build())
+                                        .rounding(Math::round)
                                         .initialValue(1D, 3D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.0035D)
                                         .formatValue(value -> (int) MathUtils.round(value, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("spark_damage")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("spark").isEnabled())
+                                                .build())
                                         .initialValue(1D, 3D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.0035D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("spark_fire_duration")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("spark").isEnabled())
+                                                .build())
                                         .initialValue(1D, 4D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 8.004D)
                                         .formatValue(value -> MathUtils.round(value, 1))
@@ -101,54 +122,6 @@ public class FireGauntletItem extends RAWearableRelicItem {
         return Math.max(0L, Math.round(Math.max(0D, seconds) * 20D));
     }
 
-    private static ItemStack findPreferredGauntletStack(Player owner, boolean requireSparkRank) {
-        ItemStack selected = ItemStack.EMPTY;
-        var selectedScore = -1D;
-
-        for (var equipped : EntityUtils.findEquippedCurios(owner, ModItems.FIRE_GAUNTLET.value())) {
-            if (!(equipped.getItem() instanceof FireGauntletItem relic))
-                continue;
-
-            var ability = relic.getRelicData(owner, equipped).getAbilitiesData().getAbilityData("flame");
-
-            if (!ability.canPlayerUse(owner))
-                continue;
-
-            if (requireSparkRank && !ability.getRankModifierData("spark").isEnabled())
-                continue;
-
-            var score = requireSparkRank
-                    ? ability.getStatData("spark_count").getValue() * 100D + ability.getStatData("spark_damage").getValue()
-                    : ability.getStatData("fire_duration").getValue();
-
-            if (score > selectedScore) {
-                selectedScore = score;
-                selected = equipped;
-            }
-        }
-
-        return selected;
-    }
-
-    private static ItemStack resolveAwardStack(Player owner, ItemStack stack, boolean requireSparkRank) {
-        for (var equipped : EntityUtils.findEquippedCurios(owner, ModItems.FIRE_GAUNTLET.value())) {
-            if (equipped != stack || !(equipped.getItem() instanceof FireGauntletItem relic))
-                continue;
-
-            var ability = relic.getRelicData(owner, equipped).getAbilitiesData().getAbilityData("flame");
-
-            if (!ability.canPlayerUse(owner))
-                continue;
-
-            if (requireSparkRank && !ability.getRankModifierData("spark").isEnabled())
-                continue;
-
-            return equipped;
-        }
-
-        return findPreferredGauntletStack(owner, requireSparkRank);
-    }
-
     public static boolean igniteFromGauntlet(LivingEntity target, Player owner, double seconds) {
         if (seconds <= 0D)
             return false;
@@ -170,12 +143,10 @@ public class FireGauntletItem extends RAWearableRelicItem {
     }
 
     public static void awardIgniteProgress(Player owner, ItemStack stack) {
-        var trackedStack = resolveAwardStack(owner, stack, false);
-
-        if (!(trackedStack.getItem() instanceof FireGauntletItem relic))
+        if (!(stack.getItem() instanceof FireGauntletItem relic))
             return;
 
-        var relicData = relic.getRelicData(owner, trackedStack);
+        var relicData = relic.getRelicData(owner, stack);
         var ability = relicData.getAbilitiesData().getAbilityData("flame");
 
         if (!ability.canPlayerUse(owner))
@@ -185,22 +156,11 @@ public class FireGauntletItem extends RAWearableRelicItem {
         ability.getStatisticData().getMetricData("ignited_targets").addValue(1D);
     }
 
-    public static void awardSparkIgniteProgress(Player owner) {
-        var trackedStack = findPreferredGauntletStack(owner, true);
-
-        if (trackedStack.isEmpty())
-            return;
-
-        awardIgniteProgress(owner, trackedStack);
-    }
-
     public static void awardSparkHitProgress(Player owner, ItemStack stack, float damageDealt) {
-        var trackedStack = resolveAwardStack(owner, stack, true);
-
-        if (!(trackedStack.getItem() instanceof FireGauntletItem relic))
+        if (!(stack.getItem() instanceof FireGauntletItem relic))
             return;
 
-        var relicData = relic.getRelicData(owner, trackedStack);
+        var relicData = relic.getRelicData(owner, stack);
         var ability = relicData.getAbilitiesData().getAbilityData("flame");
 
         if (!ability.canPlayerUse(owner) || !ability.getRankModifierData("spark").isEnabled())
@@ -221,57 +181,25 @@ public class FireGauntletItem extends RAWearableRelicItem {
 
             var target = event.getEntity();
             var wasOnFire = target.isOnFire();
-            var burningDamageBonus = 0D;
-            var spreadRadius = 0D;
-            var spreadFireDuration = 0D;
-            FireGauntletItem spreadRelic = null;
-            ItemStack spreadStack = ItemStack.EMPTY;
-            var spreadSourceRadius = 0D;
-            var spreadSourceDuration = 0D;
+            var lookup = RelicStacks.lookup(player, ModItems.FIRE_GAUNTLET.value(), "flame");
+            var fire = lookup.stacking("fire_duration");
 
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.FIRE_GAUNTLET.value())) {
-                if (!(stack.getItem() instanceof FireGauntletItem relic))
-                    continue;
+            if (!fire.entries().isEmpty() && igniteFromGauntlet(target, player, fire.total().orElse(0D)))
+                awardIgniteProgress(player, fire.entries().getFirst().stack());
 
-                var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("flame");
+            if (!wasOnFire)
+                return;
 
-                if (!ability.canPlayerUse(player))
-                    continue;
-
-                var fireDuration = Math.max(0D, ability.getStatData("fire_duration").getValue());
-
-                if (fireDuration > 0D && igniteFromGauntlet(target, player, fireDuration))
-                    awardIgniteProgress(player, stack);
-
-                if (!wasOnFire)
-                    continue;
-
-                if (ability.getRankModifierData("burning_damage").isEnabled()) {
-                    var value = Math.max(0D, Math.min(1D, ability.getStatData("burning_damage_bonus").getValue()));
-
-                    burningDamageBonus += value;
-                }
-
-                if (ability.getRankModifierData("spread").isEnabled()) {
-                    var localSpreadRadius = Math.max(0D, ability.getStatData("spread_radius").getValue());
-                    var localSpreadFireDuration = Math.max(0D, ability.getStatData("spread_fire_duration").getValue());
-
-                    spreadRadius += localSpreadRadius;
-                    spreadFireDuration = Math.max(spreadFireDuration, localSpreadFireDuration);
-
-                    if (localSpreadRadius > spreadSourceRadius || localSpreadRadius == spreadSourceRadius && localSpreadFireDuration > spreadSourceDuration) {
-                        spreadSourceRadius = localSpreadRadius;
-                        spreadSourceDuration = localSpreadFireDuration;
-                        spreadRelic = relic;
-                        spreadStack = stack;
-                    }
-                }
-            }
+            var burningDamageBonus = lookup.stacking("burning_damage_bonus").total().orElse(0D);
 
             if (burningDamageBonus > 0D)
                 event.setAmount((float) (event.getAmount() * (1D + burningDamageBonus)));
 
-            if (spreadRadius <= 0D || spreadFireDuration <= 0D || !wasOnFire)
+            var spreadRadius = lookup.stacking("spread_radius").total().orElse(0D);
+            var spread = lookup.stacking("spread_fire_duration");
+            var spreadFireDuration = spread.total().orElse(0D);
+
+            if (spreadRadius <= 0D || spreadFireDuration <= 0D)
                 return;
 
             var maxDistanceSq = spreadRadius * spreadRadius;
@@ -280,8 +208,8 @@ public class FireGauntletItem extends RAWearableRelicItem {
                 if (nearby.distanceToSqr(target) > maxDistanceSq)
                     continue;
 
-                if (igniteFromGauntlet(nearby, player, spreadFireDuration) && spreadRelic != null && !spreadStack.isEmpty())
-                    awardIgniteProgress(player, spreadStack);
+                if (igniteFromGauntlet(nearby, player, spreadFireDuration))
+                    awardIgniteProgress(player, spread.entries().getFirst().stack());
             }
         }
 
@@ -308,36 +236,10 @@ public class FireGauntletItem extends RAWearableRelicItem {
             if (owner == null || !owner.isAlive())
                 return;
 
-            var sparkCount = 0;
-            var sparkDamage = 0D;
-            var sparkFireDuration = 0D;
-            ItemStack sparkStack = ItemStack.EMPTY;
+            var sparks = RelicStacks.lookup(owner, ModItems.FIRE_GAUNTLET.value(), "flame").stacking("spark_count");
+            var sparkCount = (int) sparks.total().orElse(0D);
 
-            for (var stack : EntityUtils.findEquippedCurios(owner, ModItems.FIRE_GAUNTLET.value())) {
-                if (!(stack.getItem() instanceof FireGauntletItem relic))
-                    continue;
-
-                var ability = relic.getRelicData(owner, stack).getAbilitiesData().getAbilityData("flame");
-
-                if (!ability.canPlayerUse(owner) || !ability.getRankModifierData("spark").isEnabled())
-                    continue;
-
-                var count = Math.max(0, (int) MathUtils.round(ability.getStatData("spark_count").getValue(), 0));
-                var damage = Math.max(0D, ability.getStatData("spark_damage").getValue());
-                var fireDuration = Math.max(0D, ability.getStatData("spark_fire_duration").getValue());
-
-                if (count > 0) {
-                    sparkCount += count;
-
-                    if (sparkStack.isEmpty())
-                        sparkStack = stack;
-                }
-
-                sparkDamage = Math.max(sparkDamage, damage);
-                sparkFireDuration = Math.max(sparkFireDuration, fireDuration);
-            }
-
-            if (sparkCount <= 0 || sparkDamage <= 0D || sparkStack.isEmpty())
+            if (sparkCount <= 0)
                 return;
 
             var targets = level.getEntitiesOfClass(LivingEntity.class, entity.getBoundingBox().inflate(10D), target -> target.isAlive() && target != owner && target != entity)
@@ -350,33 +252,37 @@ public class FireGauntletItem extends RAWearableRelicItem {
                 return;
 
             var startPos = entity.position().add(0D, entity.getBbHeight() / 2F, 0D);
-            var spawnedSparks = 0;
+            var remaining = targets.iterator();
 
-            for (var target : targets) {
-                var spark = new SparkEntity(RAEntities.SPARK.get(), level);
+            for (var entry : sparks.entries()) {
+                var source = entry.source();
+                var damage = source.stat("spark_damage");
 
-                spark.setOwner(owner);
-                spark.setTarget(target);
-                spark.setDamage((float) sparkDamage);
-                spark.setFireDuration((float) sparkFireDuration);
-                spark.setRelicStack(sparkStack.copy());
-                spark.setPos(startPos.x(), startPos.y(), startPos.z());
-                spark.setFlawless(((IRelicItem) sparkStack.getItem()).getRelicData(owner, sparkStack).isFlawless());
+                if (damage <= 0D)
+                    continue;
 
-                var direction = target.position().add(0D, target.getBbHeight() / 2F, 0D).subtract(startPos);
+                var fireDuration = source.stat("spark_fire_duration");
 
-                if (direction.lengthSqr() > 1.0E-6D)
-                    spark.setDeltaMovement(direction.normalize().scale(0.2D));
+                for (var i = 0; i < (int) entry.contribution() && remaining.hasNext(); i++) {
+                    var target = remaining.next();
+                    var spark = new SparkEntity(RAEntities.SPARK.get(), level);
 
-                level.addFreshEntity(spark);
-                spawnedSparks++;
-            }
+                    spark.setOwner(owner);
+                    spark.setTarget(target);
+                    spark.setDamage((float) damage);
+                    spark.setFireDuration((float) fireDuration);
+                    spark.setRelicStack(entry.stack());
+                    spark.setPos(startPos.x(), startPos.y(), startPos.z());
+                    spark.setFlawless(source.relicData().isFlawless());
 
-            if (spawnedSparks > 0 && sparkStack.getItem() instanceof FireGauntletItem relic) {
-                var ability = relic.getRelicData(owner, sparkStack).getAbilitiesData().getAbilityData("flame");
+                    var direction = target.position().add(0D, target.getBbHeight() / 2F, 0D).subtract(startPos);
 
-                if (ability.canPlayerUse(owner) && ability.getRankModifierData("spark").isEnabled())
-                    ability.getStatisticData().getMetricData("sparks_created").addValue(spawnedSparks);
+                    if (direction.lengthSqr() > 1.0E-6D)
+                        spark.setDeltaMovement(direction.normalize().scale(0.2D));
+
+                    if (level.addFreshEntity(spark))
+                        source.addMetric("sparks_created", 1D);
+                }
             }
         }
     }

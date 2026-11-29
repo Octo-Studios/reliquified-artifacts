@@ -6,7 +6,6 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -14,9 +13,12 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.core.component.DataComponents;
@@ -31,6 +33,9 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
 import top.theillusivec4.curios.api.SlotContext;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 public class DiggingClawsItem extends RAWearableRelicItem {
     @Override
     public RelicTemplate constructDefaultRelicTemplate() {
@@ -41,21 +46,31 @@ public class DiggingClawsItem extends RAWearableRelicItem {
                                 .rankModifier(3, "momentum")
                                 .rankModifier(5, "mastery")
                                 .stat(AbilityStatTemplate.builder("speed")
+                                        .stacking(StatStackingType.ADDITIVE)
                                         .initialValue(0.15D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 2.49987D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("bare_hands_speed")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("bare_hands").isEnabled())
+                                                .build())
                                         .initialValue(0.35D, 0.5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 2.50025D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("momentum_per_block")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("momentum").isEnabled())
+                                                .build())
                                         .initialValue(0.01D, 0.05D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.10005D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("momentum_window")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("momentum").isEnabled())
+                                                .build())
                                         .thresholdValue(0.1D, Double.MAX_VALUE)
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.005D)
@@ -157,42 +172,38 @@ public class DiggingClawsItem extends RAWearableRelicItem {
 
     @EventBusSubscriber(modid = ReliquifiedArtifacts.MODID)
     public static class CommonEvents {
-        @SubscribeEvent
-        public static void onBreakSpeed(PlayerEvent.BreakSpeed event) {
-            var player = event.getEntity();
-            resetDisabledStreaks(player);
+        private static Map<RelicStacks.Entry, Double> miningBonuses(Player player) {
+            var lookup = RelicStacks.lookup(player, ModItems.DIGGING_CLAWS.value(), "digging");
+            var bonuses = new LinkedHashMap<RelicStacks.Entry, Double>();
 
-            var gameTime = player.level().getGameTime();
-            var speedMultiplier = 1D;
-            var active = false;
+            for (var entry : lookup.stacking("speed").entries())
+                bonuses.put(entry.source(), entry.contribution());
 
-            for (var entry : RelicStackingUtils.stacks(player, ModItems.DIGGING_CLAWS.value(), "digging")) {
-                var relic = (DiggingClawsItem) entry.relic();
-                var relicStack = entry.stack();
-                var lastBreakTick = relic.getLastBreakTick(relicStack);
-                var windowTicks = secondsToTicks(entry.stat("momentum_window"));
-
-                if (lastBreakTick < 0L || gameTime - lastBreakTick > windowTicks)
-                    relic.setStreakCount(relicStack, 0);
-
-                active = true;
-                speedMultiplier += Math.max(0D, entry.stat("speed"));
-
-                if (entry.rank("bare_hands") && !player.getMainHandItem().has(DataComponents.TOOL))
-                    speedMultiplier += Math.max(0D, entry.stat("bare_hands_speed"));
-
-                if (entry.rank("momentum")) {
-                    var streak = relic.getStreakCount(relicStack);
-
-                    if (streak > 0)
-                        speedMultiplier += Math.max(0D, entry.stat("momentum_per_block")) * streak;
-                }
+            if (!player.getMainHandItem().has(DataComponents.TOOL)) {
+                for (var entry : lookup.stacking("bare_hands_speed").entries())
+                    bonuses.merge(entry.source(), entry.contribution(), Double::sum);
             }
 
-            if (!active)
-                return;
+            var now = player.level().getGameTime();
 
-            event.setNewSpeed((float) Math.max(0D, event.getNewSpeed() * speedMultiplier));
+            for (var entry : lookup.stacking("momentum_per_block").entries()) {
+                var source = entry.source();
+                var relic = (DiggingClawsItem) source.relic();
+                var lastBreak = relic.getLastBreakTick(entry.stack());
+
+                if (lastBreak >= 0L && now - lastBreak <= secondsToTicks(source.stat("momentum_window")))
+                    bonuses.merge(source, entry.contribution() * relic.getStreakCount(entry.stack()), Double::sum);
+            }
+
+            return bonuses;
+        }
+
+        @SubscribeEvent
+        public static void onBreakSpeed(PlayerEvent.BreakSpeed event) {
+            var bonus = miningBonuses(event.getEntity()).values().stream().mapToDouble(Double::doubleValue).sum();
+
+            if (bonus > 0D)
+                event.setNewSpeed((float) (event.getNewSpeed() * (1D + bonus)));
         }
 
         private static void resetDisabledStreaks(Player player) {
@@ -220,8 +231,25 @@ public class DiggingClawsItem extends RAWearableRelicItem {
             resetDisabledStreaks(player);
 
             var gameTime = player.level().getGameTime();
+            var bonuses = miningBonuses(player);
+            var total = bonuses.values().stream().mapToDouble(Double::doubleValue).sum();
+            var grantsExperience = total > 0D && player.getRandom().nextFloat() <= 0.1F;
 
-            for (var entry : RelicStackingUtils.stacks(player, ModItems.DIGGING_CLAWS.value(), "digging")) {
+            for (var bonus : bonuses.entrySet()) {
+                var entry = bonus.getKey();
+
+                if (total > 0D && bonus.getValue() > 0D) {
+                    var share = bonus.getValue() / total;
+
+                    entry.addMetric("mined_blocks", share);
+
+                    if (grantsExperience)
+                        entry.addExperience("mined_block", share);
+                }
+
+                if (!entry.rank("momentum"))
+                    continue;
+
                 var relic = (DiggingClawsItem) entry.relic();
                 var relicStack = entry.stack();
                 var lastBreakTick = relic.getLastBreakTick(relicStack);
@@ -230,11 +258,6 @@ public class DiggingClawsItem extends RAWearableRelicItem {
 
                 relic.setStreakCount(relicStack, streak);
                 relic.setLastBreakTick(relicStack, gameTime);
-
-                entry.addMetric("mined_blocks", 1D);
-
-                if (player.getRandom().nextFloat() <= 0.1F)
-                    entry.addExperience("mined_block", 1D);
             }
         }
 
@@ -244,7 +267,8 @@ public class DiggingClawsItem extends RAWearableRelicItem {
                 return;
 
             var player = event.getEntity();
-            if (RelicStackingUtils.stacks(player, ModItems.DIGGING_CLAWS.value(), "digging").withRank("mastery").isEmpty())
+
+            if (RelicStacks.of(player, ModItems.DIGGING_CLAWS.value(), "digging").withRank("mastery").isEmpty())
                 return;
 
             if (canHarvestWithTierBonus(player.getMainHandItem(), event.getTargetBlock()))

@@ -6,7 +6,6 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
 import it.hurts.sskirillss.relics.utils.RelicStacks;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -15,7 +14,9 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.core.Holder;
@@ -29,11 +30,9 @@ import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.UseAnim;
 import net.minecraft.world.level.storage.loot.BuiltInLootTables;
 import net.minecraft.world.level.storage.loot.LootParams;
-import net.minecraft.world.level.storage.loot.LootTable;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -55,21 +54,29 @@ public class AnglersHatItem extends RAWearableRelicItem {
                                 .rankModifier(3, "healing")
                                 .rankModifier(5, "treasure")
                                 .stat(AbilityStatTemplate.builder("chance")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(0.1D, 0.25D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.74963D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("heal")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("healing").isEnabled())
+                                                .build())
                                         .initialValue(0.5D, 2.5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 9.99875D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("treasure_chance")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("treasure").isEnabled())
+                                                .build())
                                         .initialValue(0.05D, 0.1D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.25015D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("max_casts")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(1D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 49.9925D)
                                         .formatValue(value -> (int) MathUtils.round(value, 0))
@@ -117,7 +124,9 @@ public class AnglersHatItem extends RAWearableRelicItem {
             if (!item.is(ItemTags.FISHES) || item.getUseAnimation() != UseAnim.EAT)
                 return;
 
-            if (RelicStackingUtils.stacks(player, ModItems.ANGLERS_HAT.value(), "catch").withRank("quick_bite").isEmpty())
+            var quickBite = RelicStacks.of(player, ModItems.ANGLERS_HAT.value(), "catch").any("quick_bite");
+
+            if (!quickBite)
                 return;
 
             var duration = event.getDuration();
@@ -136,14 +145,20 @@ public class AnglersHatItem extends RAWearableRelicItem {
             if (!item.is(ItemTags.FISHES) || item.getUseAnimation() != UseAnim.EAT)
                 return;
 
-            for (var entry : RelicStackingUtils.stacks(player, ModItems.ANGLERS_HAT.value(), "catch")) {
-                entry.addMetric("fish_eaten", 1D);
-                entry.addExperience("fish_eaten", 1D);
+            var lookup = RelicStacks.lookup(player, ModItems.ANGLERS_HAT.value(), "catch");
+            var hats = lookup.active(ability -> true);
 
-                if (!entry.rank("healing"))
-                    continue;
+            if (hats.isEmpty())
+                return;
 
-                var heal = (float) Math.max(0D, entry.stat("heal"));
+            var quickBite = hats.withRank("quick_bite");
+            var source = quickBite.isEmpty() ? hats.getController() : quickBite.getController();
+
+            source.addMetric("fish_eaten", 1D);
+            source.addExperience("fish_eaten", 1D);
+
+            for (var entry : lookup.stacking("heal").entries()) {
+                var heal = (float) entry.contribution();
 
                 if (heal <= 0F)
                     continue;
@@ -155,7 +170,7 @@ public class AnglersHatItem extends RAWearableRelicItem {
                 var restoredHealth = Math.max(0F, player.getHealth() - beforeHealth);
 
                 if (restoredHealth > 0F)
-                    entry.addMetric("healing_restored", restoredHealth);
+                    entry.source().addMetric("healing_restored", restoredHealth);
             }
         }
 
@@ -164,19 +179,22 @@ public class AnglersHatItem extends RAWearableRelicItem {
             var player = event.getEntity();
             var level = player.getCommandSenderWorld();
 
-            if (level.isClientSide())
+            if (!(level instanceof ServerLevel serverLevel))
                 return;
 
-            for (var entry : RelicStackingUtils.stacks(player, ModItems.ANGLERS_HAT.value(), "catch"))
-                handleFished(event, player, (ServerLevel) level, entry);
+            var entries = RelicStacks.of(player, ModItems.ANGLERS_HAT.value(), "catch");
+            var best = entries.best(entry -> entry.stat("chance"));
+            var source = best == null ? entries.getControllerStack() : best.entry().stack();
+
+            for (var entry : entries)
+                handleFished(event, player, serverLevel, entry, entry.stack() == source ? event.getDrops().size() : 0);
         }
 
-        private static void handleFished(ItemFishedEvent event, Player player, ServerLevel serverLevel, RelicStacks.Entry entry) {
+        private static void handleFished(ItemFishedEvent event, Player player, ServerLevel serverLevel, RelicStacks.Entry entry, int catches) {
             var stack = entry.stack();
             var ability = entry.ability();
             var relicData = entry.relicData();
             var random = serverLevel.getRandom();
-            var catches = 0;
             var treasures = 0;
             var treasureChance = 0D;
             var valuables = List.<Item>of();
@@ -210,8 +228,6 @@ public class AnglersHatItem extends RAWearableRelicItem {
                 }
             }
 
-            catches += event.getDrops().size();
-
             var chance = Math.max(0D, Math.min(1D, ability.getStatData("chance").getValue()));
             var maxCasts = Math.max(0, (int) MathUtils.round(ability.getStatData("max_casts").getValue(), 0));
 
@@ -219,9 +235,9 @@ public class AnglersHatItem extends RAWearableRelicItem {
                 var rolls = MathUtils.multicast(random, chance, maxCasts);
 
                 if (rolls > 0) {
-                    LootTable loottable = serverLevel.getServer().reloadableRegistries().getLootTable(BuiltInLootTables.FISHING);
+                    var lootTable = serverLevel.getServer().reloadableRegistries().getLootTable(BuiltInLootTables.FISHING);
 
-                    LootParams lootparams = new LootParams.Builder(serverLevel)
+                    var lootParams = new LootParams.Builder(serverLevel)
                             .withParameter(LootContextParams.ORIGIN, player.position())
                             .withParameter(LootContextParams.TOOL, stack)
                             .withParameter(LootContextParams.THIS_ENTITY, player)
@@ -229,8 +245,8 @@ public class AnglersHatItem extends RAWearableRelicItem {
 
                     var fishingHook = event.getHookEntity();
 
-                    for (int i = 0; i < rolls; i++)
-                        for (ItemStack itemstack : loottable.getRandomItems(lootparams)) {
+                    for (var i = 0; i < rolls; i++)
+                        for (var itemstack : lootTable.getRandomItems(lootParams)) {
                             catches++;
 
                             var reward = itemstack;
@@ -245,11 +261,11 @@ public class AnglersHatItem extends RAWearableRelicItem {
                                 }
                             }
 
-                            ItemEntity itementity = new ItemEntity(serverLevel, fishingHook.getX(), fishingHook.getY(), fishingHook.getZ(), reward);
+                            var itementity = new ItemEntity(serverLevel, fishingHook.getX(), fishingHook.getY(), fishingHook.getZ(), reward);
 
-                            double x = player.getX() - fishingHook.getX();
-                            double y = player.getY() - fishingHook.getY();
-                            double z = player.getZ() - fishingHook.getZ();
+                            var x = player.getX() - fishingHook.getX();
+                            var y = player.getY() - fishingHook.getY();
+                            var z = player.getZ() - fishingHook.getZ();
 
                             itementity.setDeltaMovement(x * 0.1, y * 0.1 + Math.sqrt(Math.sqrt(x * x + y * y + z * z)) * 0.08, z * 0.1);
 

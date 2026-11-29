@@ -1,11 +1,11 @@
 package it.hurts.shatterbyte.reliquified_artifacts.items.necklace;
 
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -14,9 +14,10 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.damagesource.DamageTypes;
@@ -37,21 +38,29 @@ public class FlamePendantItem extends RAWearableRelicItem {
                                 .rankModifier(3, "resistance")
                                 .rankModifier(5, "healing")
                                 .stat(AbilityStatTemplate.builder("chance")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(0.1D, 0.2D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.5003D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("fire_duration")
+                                        .stacking(StatStackingType.ADDITIVE)
                                         .initialValue(1D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 30.0075D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("burning_damage_bonus")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("burning_damage").isEnabled())
+                                                .build())
                                         .initialValue(0.15D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.00048D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("healing")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("healing").isEnabled())
+                                                .build())
                                         .initialValue(0.5D, 2.5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 12.50125D)
                                         .formatValue(value -> MathUtils.round(value, 2))
@@ -86,9 +95,9 @@ public class FlamePendantItem extends RAWearableRelicItem {
 
     @Override
     public void curioTick(SlotContext slotContext, ItemStack stack) {
-        var entity = slotContext.entity();
+        var living = slotContext.entity();
 
-        if (!(entity instanceof LivingEntity living) || living.level().isClientSide())
+        if (living.level().isClientSide())
             return;
 
         var ability = this.getRelicData(living, stack).getAbilitiesData().getAbilityData("fire");
@@ -99,7 +108,7 @@ public class FlamePendantItem extends RAWearableRelicItem {
         if (living.tickCount % 20 != 0)
             return;
 
-        var heal = (float) Math.max(0D, ability.getStatData("healing").getValue());
+        var heal = (float) Math.max(0D, ability.getStatData("healing").getStackedValue());
 
         if (heal <= 0F)
             return;
@@ -125,16 +134,10 @@ public class FlamePendantItem extends RAWearableRelicItem {
 
             var attacker = event.getSource().getEntity() instanceof LivingEntity living && living != entity ? living : null;
             var fireImmune = false;
+            var totalDuration = 0F;
 
-            for (var stack : EntityUtils.findEquippedCurios(entity, ModItems.FLAME_PENDANT.value())) {
-                if (!(stack.getItem() instanceof FlamePendantItem relic))
-                    continue;
-
-                var relicData = relic.getRelicData(entity, stack);
-                var ability = relicData.getAbilitiesData().getAbilityData("fire");
-
-                if (!ability.canPlayerUse(entity))
-                    continue;
+            for (var entry : RelicStacks.of(entity, ModItems.FLAME_PENDANT.value(), "fire")) {
+                var ability = entry.ability();
 
                 if (ability.getRankModifierData("resistance").isEnabled())
                     fireImmune = true;
@@ -147,17 +150,21 @@ public class FlamePendantItem extends RAWearableRelicItem {
                 if (chance <= 0D || entity.getRandom().nextDouble() > chance)
                     continue;
 
-                var duration = (float) Math.max(0D, ability.getStatData("fire_duration").getValue());
+                var duration = (float) Math.max(0D, ability.getStatData("fire_duration").getStackedValue());
 
                 if (duration <= 0F)
                     continue;
 
-                attacker.igniteForSeconds(duration);
+                totalDuration += duration;
 
-                relicData.getLevelingData().addExperience("fire", "ignite", 1D);
+                entry.addExperience("ignite", 1D);
+
                 ability.getStatisticData().getMetricData("ignited_targets").addValue(1D);
                 ability.getStatisticData().getMetricData("ignited_duration").addValue(duration);
             }
+
+            if (attacker != null && totalDuration > 0F)
+                attacker.igniteForSeconds(totalDuration);
 
             if (fireImmune && event.getSource().is(DamageTypeTags.IS_FIRE) && !event.getSource().is(DamageTypes.LAVA)) {
                 event.setAmount(0F);
@@ -176,13 +183,13 @@ public class FlamePendantItem extends RAWearableRelicItem {
 
             var bonus = 0D;
             var baseDamage = event.getAmount();
-            var entries = RelicStackingUtils.stacks(source, ModItems.FLAME_PENDANT.value(), "fire");
+            var entries = RelicStacks.of(source, ModItems.FLAME_PENDANT.value(), "fire");
 
             for (var entry : entries)
                 entry.addExperience("burning_hit", 1D);
 
             for (var entry : entries.withRank("burning_damage")) {
-                var value = Math.max(0D, Math.min(1D, entry.stat("burning_damage_bonus")));
+                var value = Math.max(0D, entry.stackedStat("burning_damage_bonus"));
 
                 if (value <= 0D)
                     continue;

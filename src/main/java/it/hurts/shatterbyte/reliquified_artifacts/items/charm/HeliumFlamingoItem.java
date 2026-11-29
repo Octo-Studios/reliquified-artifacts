@@ -9,8 +9,6 @@ import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
 import it.hurts.shatterbyte.reliquified_artifacts.network.packets.FlamingoSwimPacket;
-import it.hurts.sskirillss.relics.utils.RelicStacks;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -19,11 +17,16 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
+import it.hurts.sskirillss.relics.api.relics.data.AbilityData;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStacking;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.network.NetworkHandler;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.tags.DamageTypeTags;
@@ -57,21 +60,32 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
                                 .rankModifier(3, "aerial_guard")
                                 .rankModifier(5, "efficient_hover")
                                 .stat(AbilityStatTemplate.builder("time")
+                                        .stacking(StatStackingType.ADDITIVE)
+                                        .rounding(Math::round)
                                         .initialValue(5D, 10D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 60.015D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("speed_bonus")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.MULTIPLICATIVE)
+                                                .condition(HeliumFlamingoItem::isHovering)
+                                                .build())
                                         .initialValue(0.15D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.00048D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("ranged_damage_bonus")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .condition(ability -> ability.getRankModifierData("aerial_archery").isEnabled() && isHovering(ability))
+                                                .build())
                                         .initialValue(0.15D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.00048D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("resistance")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("aerial_guard").isEnabled() && isHovering(ability))
+                                                .build())
                                         .initialValue(0.05D, 0.15D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.50017D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
@@ -105,8 +119,7 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
         if (!(slotContext.entity() instanceof Player player))
             return;
 
-        var relicData = this.getRelicData(player, stack);
-        var ability = relicData.getAbilitiesData().getAbilityData("flying");
+        var ability = this.getRelicData(player, stack).getAbilitiesData().getAbilityData("flying");
 
         if (!ability.canPlayerUse(player)) {
             if (!player.level().isClientSide())
@@ -134,32 +147,41 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
             return;
         }
 
+        if (!player.level().isClientSide() && player.tickCount % 20 == 0) {
+            var copies = RelicStacks.forStat(player, this, "flying", "time");
+
+            if (copies.isController(stack)) {
+                for (var entry : StatStacking.fromParticipants(copies, "time").entries()) {
+                    if (!getToggled(entry.stack()) || getTime(entry.stack()) >= entry.contribution())
+                        continue;
+
+                    entry.source().addExperience("flight_second", 1D);
+                    entry.source().addMetric("hover_duration", 1D);
+
+                    if (shouldConsumeHoverTime(player, entry.source().rank("efficient_hover")))
+                        addTime(entry.stack(), 1);
+
+                    break;
+                }
+            }
+        }
+
         if (!getToggled(stack)) {
             EntityUtils.removeAttribute(slotContext, stack, Attributes.GRAVITY, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+            EntityUtils.removeAttribute(slotContext, stack, NeoForgeMod.SWIM_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+
             return;
         }
 
         if (getTime(stack) >= getMaxHoverSeconds(player, stack)) {
             disableHover(slotContext, stack, false);
+
             return;
         }
 
         EntityUtils.resetAttribute(slotContext, stack, Attributes.GRAVITY, -1F, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
 
         player.fallDistance = 0F;
-
-        if (player.tickCount % 20 == 0) {
-            relicData.getLevelingData().addExperience("flying", "flight_second", 1D);
-            ability.getStatisticData().getMetricData("hover_duration").addValue(1D);
-        }
-
-        if (!shouldConsumeHoverTime(player, ability.getRankModifierData("efficient_hover").isEnabled()) || player.tickCount % 20 != 0 || !isTimeConsumer(player, stack))
-            return;
-
-        addTime(stack, 1);
-
-        if (getTime(stack) >= getMaxHoverSeconds(player, stack))
-            disableHover(slotContext, stack, false);
     }
 
     @Override
@@ -173,17 +195,6 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
             setWaterTakeoffReady(stack, false);
 
         disableHover(slotContext, stack, true);
-    }
-
-    private boolean isTimeConsumer(Player player, ItemStack stack) {
-        for (var other : EntityUtils.findEquippedCurios(player, ModItems.HELIUM_FLAMINGO.value())) {
-            if (!(other.getItem() instanceof HeliumFlamingoItem relic) || !relic.getToggled(other) || relic.getTime(other) >= relic.getMaxHoverSeconds(player, other))
-                continue;
-
-            return other == stack;
-        }
-
-        return false;
     }
 
     public static boolean isAnyToggled(Player player) {
@@ -262,7 +273,13 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
     public int getMaxHoverSeconds(Player player, ItemStack stack) {
         var ability = this.getRelicData(player, stack).getAbilitiesData().getAbilityData("flying");
 
-        return Math.max(1, (int) MathUtils.round(ability.getStatData("time").getValue(), 0));
+        return (int) ability.getStatData("time").getStackedValue();
+    }
+
+    private static boolean isHovering(AbilityData ability) {
+        var relic = ability.getAbilitiesData().getRelicData();
+
+        return relic.getEntity() instanceof Player player && ((HeliumFlamingoItem) relic.getStack().getItem()).isHovering(player, relic.getStack());
     }
 
     public boolean isHovering(Player player, ItemStack stack) {
@@ -421,6 +438,11 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
         public static void onSwimAir(PlayerSwimEvent event) {
             var player = event.getEntity();
             var copies = getSlots(player);
+
+            if (copies.isEmpty())
+                return;
+
+            var speed = RelicStacks.lookup(player, ModItems.HELIUM_FLAMINGO.value(), "flying").stacking("speed_bonus");
             var hovering = false;
 
             for (var slot : copies) {
@@ -440,14 +462,13 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
 
                 hovering = true;
 
-                var speedBonus = Math.max(0D, ability.getStatData("speed_bonus").getValue());
+                var speedBonus = speed.contribution(stack).orElse(0D);
 
-                EntityUtils.applyAttribute(slot.slotContext(), stack, NeoForgeMod.SWIM_SPEED, (float) speedBonus, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+                EntityUtils.resetAttribute(slot.slotContext(), stack, NeoForgeMod.SWIM_SPEED, (float) speedBonus, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
             }
 
             if (!hovering) {
-                if (!copies.isEmpty())
-                    event.setResult(EventResult.PASS);
+                event.setResult(EventResult.PASS);
 
                 player.setForcedPose(null);
 
@@ -467,27 +488,13 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
             if (!event.getSource().is(DamageTypeTags.IS_PROJECTILE))
                 return;
 
-            var bonus = 0D;
+            var damage = RelicStacks.lookup(player, ModItems.HELIUM_FLAMINGO.value(), "flying").stacking("ranged_damage_bonus");
             var baseDamage = event.getAmount();
 
-            for (var entry : RelicStackingUtils.stacks(player, ModItems.HELIUM_FLAMINGO.value(), "flying").withRank("aerial_archery")) {
-                if (!((HeliumFlamingoItem) entry.relic()).isHovering(player, entry.stack()))
-                    continue;
+            for (var entry : damage.entries())
+                entry.source().addMetric("aerial_archery_bonus_damage", baseDamage * entry.contribution());
 
-                var localBonus = Math.max(0D, entry.stat("ranged_damage_bonus"));
-
-                if (localBonus <= 0D)
-                    continue;
-
-                bonus += localBonus;
-
-                entry.addMetric("aerial_archery_bonus_damage", baseDamage * localBonus);
-            }
-
-            if (bonus <= 0D)
-                return;
-
-            event.setAmount((float) (baseDamage * (1D + bonus)));
+            event.setAmount((float) (baseDamage * (1D + damage.total().orElse(0D))));
         }
 
         @SubscribeEvent
@@ -495,37 +502,19 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
             if (!(event.getEntity() instanceof Player player) || player.level().isClientSide() || event.getAmount() <= 0F)
                 return;
 
-            var reduction = 0D;
-            var baseDamage = event.getAmount();
-            var entries = new java.util.ArrayList<RelicStacks.Entry>();
+            var resistance = RelicStacks.lookup(player, ModItems.HELIUM_FLAMINGO.value(), "flying").stacking("resistance");
 
-            for (var entry : RelicStackingUtils.stacks(player, ModItems.HELIUM_FLAMINGO.value(), "flying").withRank("aerial_guard")) {
-                if (!((HeliumFlamingoItem) entry.relic()).isHovering(player, entry.stack()))
-                    continue;
-
-                var localReduction = Math.max(0D, Math.min(1D, entry.stat("resistance")));
-
-                if (localReduction <= 0D)
-                    continue;
-
-                reduction += localReduction;
-                entries.add(entry);
-            }
-
-            if (reduction <= 0D)
+            if (resistance.entries().isEmpty())
                 return;
 
-            var total = reduction;
-
-            reduction = Math.min(1D, reduction);
-
-            var reducedDamage = (float) Math.max(0D, baseDamage * (1D - reduction));
+            var baseDamage = event.getAmount();
+            var reducedDamage = (float) Math.max(0D, baseDamage * (1D - Math.clamp(resistance.total().orElseThrow(), 0D, 1D)));
             var blockedDamage = Math.max(0F, baseDamage - reducedDamage);
 
             event.setAmount(reducedDamage);
 
-            for (var entry : entries)
-                entry.addMetric("aerial_guard_damage_reduced", blockedDamage * Math.max(0D, Math.min(1D, entry.stat("resistance"))) / total);
+            if (blockedDamage > 0F)
+                resistance.entries().getFirst().source().addMetric("aerial_guard_damage_reduced", blockedDamage);
         }
     }
 }

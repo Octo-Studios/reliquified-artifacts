@@ -13,10 +13,13 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
+import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
-import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.ExperienceOrb;
@@ -42,6 +45,9 @@ public class UniversalAttractorItem extends RAWearableRelicItem {
                                 .rankModifier(3, "projectiles")
                                 .rankModifier(5, "teleport")
                                 .stat(AbilityStatTemplate.builder("radius")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> !ability.getMode().equals("disabled"))
+                                                .build())
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.005D)
                                         .formatValue(value -> MathUtils.round(value, 1))
@@ -81,8 +87,7 @@ public class UniversalAttractorItem extends RAWearableRelicItem {
         if (!(slotContext.entity() instanceof Player player) || player.level().isClientSide())
             return;
 
-        var relicData = this.getRelicData(player, stack);
-        var ability = relicData.getAbilitiesData().getAbilityData("magnetism");
+        var ability = this.getRelicData(player, stack).getAbilitiesData().getAbilityData("magnetism");
 
         if (!ability.canPlayerUse(player))
             return;
@@ -92,50 +97,53 @@ public class UniversalAttractorItem extends RAWearableRelicItem {
         if ("disabled".equals(mode))
             return;
 
-        var radius = Math.max(1D, ability.getStatData("radius").getValue());
+        var entries = RelicStacks.forStat(player, this, "magnetism", "radius").filter(entry -> entry.mode().equals(mode));
+        var field = entries.best(entry -> entry.stat("radius"));
+
+        if (field == null || field.entry().stack() != stack)
+            return;
+
+        var radius = field.value();
         var pull = "pull".equals(mode);
-        var teleportPullItems = pull && ability.getRankModifierData("teleport").isEnabled();
+        var teleport = pull ? entries.withRank("teleport").best(entry -> entry.stat("radius")) : null;
+        var teleportArea = teleport == null ? null : player.getBoundingBox().inflate(teleport.value());
 
-        var items = player.level().getEntitiesOfClass(ItemEntity.class, player.getBoundingBox().inflate(radius), Entity::isAlive);
+        for (var item : player.level().getEntitiesOfClass(ItemEntity.class, player.getBoundingBox().inflate(radius), Entity::isAlive)) {
+            if (shouldDelayItemManipulation(player, item))
+                continue;
 
-        if (teleportPullItems) {
-            for (var item : items) {
-                if (shouldDelayItemManipulation(player, item))
-                    continue;
-
-                markItemPulledByPlayer(player, item);
+            if (teleportArea != null && teleportArea.intersects(item.getBoundingBox())) {
+                markPulled(player, item, teleport.entry().stack());
                 teleportItem(player, item);
-            }
-        } else {
-            for (var item : items) {
-                if (shouldDelayItemManipulation(player, item))
-                    continue;
-
+            } else {
                 if (pull)
-                    markItemPulledByPlayer(player, item);
+                    markPulled(player, item, stack);
 
                 applyDirectionalForce(item, player, radius, 0.08D, 1.0D, pull, !pull);
             }
         }
 
-        if (pull && ability.getRankModifierData("experience").isEnabled()) {
-            var orbs = player.level().getEntitiesOfClass(ExperienceOrb.class, player.getBoundingBox().inflate(radius), Entity::isAlive);
+        var ranked = entries.withRank(pull ? "experience" : "projectiles").best(entry -> entry.stat("radius"));
 
-            for (var orb : orbs) {
-                markXpOrbPulledByPlayer(player, orb);
+        if (ranked == null)
+            return;
+
+        radius = ranked.value();
+
+        if (pull) {
+            for (var orb : player.level().getEntitiesOfClass(ExperienceOrb.class, player.getBoundingBox().inflate(radius), Entity::isAlive)) {
+                markPulled(player, orb, ranked.entry().stack());
                 applyDirectionalForce(orb, player, radius, 0.12D, 1.0D, true, false);
             }
-        }
-
-        if (!pull && ability.getRankModifierData("projectiles").isEnabled()) {
+        } else {
             var projectiles = player.level().getEntitiesOfClass(Projectile.class, player.getBoundingBox().inflate(radius), projectile -> projectile.isAlive() && isHostileProjectile(player, projectile));
 
             for (var projectile : projectiles) {
                 if (!projectile.getPersistentData().getBoolean("reliquified_artifacts_universal_attractor_repelled_projectile_counted")) {
                     projectile.getPersistentData().putBoolean("reliquified_artifacts_universal_attractor_repelled_projectile_counted", true);
-                    projectile.getPersistentData().putUUID("reliquified_artifacts_universal_attractor_repelled_projectile_owner", player.getUUID());
-                    relicData.getLevelingData().addExperience("magnetism", "repelled_projectile", 1D);
-                    ability.getStatisticData().getMetricData("repelled_projectiles").addValue(1D);
+
+                    ranked.entry().addExperience("repelled_projectile", 1D);
+                    ranked.entry().addMetric("repelled_projectiles", 1D);
                 }
 
                 applyDirectionalForce(projectile, player, radius, 0.2D, 2.5D, false, false);
@@ -168,43 +176,39 @@ public class UniversalAttractorItem extends RAWearableRelicItem {
         return item.getOwner() == player;
     }
 
-    private static void markItemPulledByPlayer(Player player, ItemEntity item) {
-        var data = item.getPersistentData();
-        data.putBoolean("reliquified_artifacts_universal_attractor_pulled_item", true);
-        data.putUUID("reliquified_artifacts_universal_attractor_pulled_item_owner", player.getUUID());
+    private static void markPulled(Player player, Entity target, ItemStack stack) {
+        var data = target.getPersistentData();
+
+        data.putUUID("reliquified_artifacts_attractor_owner", player.getUUID());
+        data.putUUID("reliquified_artifacts_attractor_source", getOrCreateEffectSourceId(stack));
     }
 
-    private static void markXpOrbPulledByPlayer(Player player, ExperienceOrb orb) {
-        var data = orb.getPersistentData();
-        data.putBoolean("reliquified_artifacts_universal_attractor_pulled_xp", true);
-        data.putUUID("reliquified_artifacts_universal_attractor_pulled_xp_owner", player.getUUID());
-    }
-
-    public static void awardPulledItemPickup(Player player, ItemEntity itemEntity) {
+    private static void awardPickup(Player player, Entity target, String experience, String metric) {
         if (player.level().isClientSide())
             return;
 
-        var data = itemEntity.getPersistentData();
+        var data = target.getPersistentData();
 
-        if (!data.getBoolean("reliquified_artifacts_universal_attractor_pulled_item"))
+        if (!data.hasUUID("reliquified_artifacts_attractor_owner") || !player.getUUID().equals(data.getUUID("reliquified_artifacts_attractor_owner")))
             return;
 
-        if (!data.hasUUID("reliquified_artifacts_universal_attractor_pulled_item_owner") || !player.getUUID().equals(data.getUUID("reliquified_artifacts_universal_attractor_pulled_item_owner")))
-            return;
+        var sourceId = data.getUUID("reliquified_artifacts_attractor_source");
+        var copies = RelicStacks.lookup(player, ModItems.UNIVERSAL_ATTRACTOR.value(), "magnetism").located()
+                .filter(entry -> sourceId.equals(entry.stack().get(RADataComponent.EFFECT_SOURCE_ID.get())));
 
-        for (var stack : EntityUtils.findEquippedCurios(player, ModItems.UNIVERSAL_ATTRACTOR.value())) {
-            if (!(stack.getItem() instanceof UniversalAttractorItem relic))
-                continue;
+        data.remove("reliquified_artifacts_attractor_owner");
+        data.remove("reliquified_artifacts_attractor_source");
 
-            var relicData = relic.getRelicData(player, stack);
-            var ability = relicData.getAbilitiesData().getAbilityData("magnetism");
+        if (copies.size() == 1) {
+            var source = copies.getController();
 
-            if (!ability.canPlayerUse(player))
-                continue;
-
-            relicData.getLevelingData().addExperience("magnetism", "pulled_item", 1D);
-            ability.getStatisticData().getMetricData("pulled_items_picked").addValue(1D);
+            source.addExperience(experience, 1D);
+            source.addMetric(metric, 1D);
         }
+    }
+
+    public static void awardPulledItemPickup(Player player, ItemEntity itemEntity) {
+        awardPickup(player, itemEntity, "pulled_item", "pulled_items_picked");
     }
 
     private static void applyDirectionalForce(Entity entity, Player player, double radius, double baseForce, double maxSpeed, boolean pull, boolean horizontalOnly) {
@@ -292,32 +296,7 @@ public class UniversalAttractorItem extends RAWearableRelicItem {
 
         @SubscribeEvent
         public static void onXpPickup(PlayerXpEvent.PickupXp event) {
-            var player = event.getEntity();
-
-            if (player.level().isClientSide())
-                return;
-
-            var data = event.getOrb().getPersistentData();
-
-            if (!data.getBoolean("reliquified_artifacts_universal_attractor_pulled_xp"))
-                return;
-
-            if (!data.hasUUID("reliquified_artifacts_universal_attractor_pulled_xp_owner") || !player.getUUID().equals(data.getUUID("reliquified_artifacts_universal_attractor_pulled_xp_owner")))
-                return;
-
-            for (var stack : EntityUtils.findEquippedCurios(player, ModItems.UNIVERSAL_ATTRACTOR.value())) {
-                if (!(stack.getItem() instanceof UniversalAttractorItem relic))
-                    continue;
-
-                var relicData = relic.getRelicData(player, stack);
-                var ability = relicData.getAbilitiesData().getAbilityData("magnetism");
-
-                if (!ability.canPlayerUse(player) || !ability.getRankModifierData("experience").isEnabled())
-                    continue;
-
-                relicData.getLevelingData().addExperience("magnetism", "pulled_xp", 1D);
-                ability.getStatisticData().getMetricData("pulled_xp_picked").addValue(1D);
-            }
+            awardPickup(event.getEntity(), event.getOrb(), "pulled_xp", "pulled_xp_picked");
         }
     }
 }

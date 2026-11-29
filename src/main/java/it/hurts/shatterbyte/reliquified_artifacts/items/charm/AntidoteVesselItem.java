@@ -6,7 +6,6 @@ import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -15,9 +14,12 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.MathUtils;
+import it.hurts.sskirillss.relics.utils.RelicStacks;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.effect.MobEffectCategory;
 import net.minecraft.world.effect.MobEffectInstance;
@@ -48,16 +50,24 @@ public class AntidoteVesselItem extends RAWearableRelicItem {
                                 .rankModifier(3, "recovery")
                                 .rankModifier(5, "limiter")
                                 .stat(AbilityStatTemplate.builder("duration_reduction")
+                                        .stacking(StatStackingType.SEQUENTIAL)
+                                        .thresholdValue(0D, 1D)
                                         .initialValue(0.15D, 0.25D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.50025D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("resistance_per_effect")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("resilience").isEnabled())
+                                                .build())
                                         .initialValue(0.025D, 0.05D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.10005D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("immunity_duration")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("recovery").isEnabled())
+                                                .build())
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 10.005D)
                                         .formatValue(value -> MathUtils.round(value, 1))
@@ -224,32 +234,25 @@ public class AntidoteVesselItem extends RAWearableRelicItem {
                 return;
 
             var gameTime = player.level().getGameTime();
-            var durationReduction = 0D;
-            var hasAmplifierCap = false;
-            var blockedByImmunity = false;
-            var entries = RelicStackingUtils.stacks(player, ModItems.ANTIDOTE_VESSEL.value(), "antidote");
+            var lookup = RelicStacks.lookup(player, ModItems.ANTIDOTE_VESSEL.value(), "antidote");
+            var immunity = lookup.forStat("immunity_duration").best(entry -> ((AntidoteVesselItem) entry.relic()).getImmunityUntil(entry.stack(), effectId) - gameTime);
 
-            for (var entry : entries) {
-                durationReduction += Math.max(0D, Math.min(1D, entry.stat("duration_reduction")));
+            if (immunity != null) {
+                immunity.entry().addMetric("recovery_dodges", 1D);
 
-                if (entry.rank("recovery") && ((AntidoteVesselItem) entry.relic()).getImmunityUntil(entry.stack(), effectId) > gameTime) {
-                    blockedByImmunity = true;
-                    entry.addMetric("recovery_dodges", 1D);
-                }
+                event.setResult(MobEffectEvent.Applicable.Result.DO_NOT_APPLY);
 
-                if (entry.rank("limiter"))
-                    hasAmplifierCap = true;
+                return;
             }
 
-            durationReduction = Math.min(1D, durationReduction);
+            var reductions = lookup.stacking("duration_reduction");
+            var durationReduction = Math.clamp(reductions.total().orElse(0D), 0D, 1D);
+            var limiter = lookup.active(ability -> ability.getRankModifierData("limiter").isEnabled()).getController();
 
-            if (!blockedByImmunity && durationReduction <= 0D && !hasAmplifierCap)
+            if (durationReduction <= 0D && limiter == null)
                 return;
 
             event.setResult(MobEffectEvent.Applicable.Result.DO_NOT_APPLY);
-
-            if (blockedByImmunity)
-                return;
 
             var duration = effect.getDuration();
             var originalDuration = duration;
@@ -257,19 +260,29 @@ public class AntidoteVesselItem extends RAWearableRelicItem {
             if (durationReduction > 0D && duration > 0)
                 duration = Math.max(1, (int) Math.round(duration * (1D - durationReduction)));
 
-            var amplifier = hasAmplifierCap ? Math.min(effect.getAmplifier(), 1) : effect.getAmplifier();
+            var amplifier = limiter == null ? effect.getAmplifier() : 0;
             var adjusted = copyEffectWithAdjustedValues(effect, duration, amplifier);
 
             applyEffectInternally(player, adjusted, event.getEffectSource());
 
             var reducedTicks = Math.max(0, originalDuration - duration);
 
-            for (var entry : entries) {
-                entry.addExperience("negative_effect", 1D);
-                entry.addMetric("negative_effects_received", 1D);
+            var source = durationReduction > 0D ? reductions.entries().getFirst().source() : limiter;
 
-                if (reducedTicks > 0)
-                    entry.addMetric("reduced_effect_duration", reducedTicks / 20D);
+            source.addExperience("negative_effect", 1D);
+            source.addMetric("negative_effects_received", 1D);
+
+            if (reducedTicks > 0) {
+                var remaining = 1D;
+
+                for (var entry : reductions.entries()) {
+                    var share = remaining * Math.clamp(entry.contribution(), 0D, 1D);
+
+                    if (share > 0D)
+                        entry.source().addMetric("reduced_effect_duration", reducedTicks * share / durationReduction / 20D);
+
+                    remaining -= share;
+                }
             }
         }
 
@@ -290,7 +303,7 @@ public class AntidoteVesselItem extends RAWearableRelicItem {
 
             var gameTime = player.level().getGameTime();
 
-            for (var entry : RelicStackingUtils.stacks(player, ModItems.ANTIDOTE_VESSEL.value(), "antidote").withRank("recovery")) {
+            for (var entry : RelicStacks.of(player, ModItems.ANTIDOTE_VESSEL.value(), "antidote").withRank("recovery")) {
                 var protectionTicks = secondsToTicks(entry.stat("immunity_duration"));
 
                 if (protectionTicks <= 0L)
@@ -310,23 +323,19 @@ public class AntidoteVesselItem extends RAWearableRelicItem {
             if (negativeEffects <= 0)
                 return;
 
-            var entries = RelicStackingUtils.stacks(player, ModItems.ANTIDOTE_VESSEL.value(), "antidote").withRank("resilience");
-            var reduction = entries.sum(entry -> Math.max(0D, Math.min(1D, Math.max(0D, Math.min(1D, entry.stat("resistance_per_effect"))) * negativeEffects)));
+            var resistance = RelicStacks.lookup(player, ModItems.ANTIDOTE_VESSEL.value(), "antidote").stacking("resistance_per_effect");
 
-            if (reduction <= 0D)
+            if (resistance.entries().isEmpty())
                 return;
 
             var baseDamage = event.getAmount();
-            var reducedDamage = (float) Math.max(0D, baseDamage * (1D - Math.min(1D, reduction)));
+            var reducedDamage = (float) Math.max(0D, baseDamage * (1D - Math.clamp(resistance.total().orElseThrow() * negativeEffects, 0D, 1D)));
             var blockedDamage = Math.max(0F, baseDamage - reducedDamage);
 
             event.setAmount(reducedDamage);
 
-            if (blockedDamage <= 0F)
-                return;
-
-            for (var entry : entries)
-                entry.addMetric("damage_reduced", blockedDamage * Math.max(0D, Math.min(1D, Math.max(0D, Math.min(1D, entry.stat("resistance_per_effect"))) * negativeEffects)) / reduction);
+            if (blockedDamage > 0F)
+                resistance.entries().getFirst().source().addMetric("damage_reduced", blockedDamage);
         }
     }
 }

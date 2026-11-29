@@ -7,7 +7,6 @@ import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
 import it.hurts.sskirillss.relics.utils.RelicStacks;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
 import it.hurts.sskirillss.relics.api.relics.RelicTemplate;
@@ -16,7 +15,9 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import net.minecraft.resources.ResourceLocation;
@@ -44,31 +45,45 @@ public class CharmOfShrinkingItem extends RAWearableRelicItem {
                                 .rankModifier(3, "target_escape")
                                 .rankModifier(5, "evasion")
                                 .stat(AbilityStatTemplate.builder("min_scale")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(1D, 0.75D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.25125D)
                                         .formatValue(value -> MathUtils.round(value, 2))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("change_per_second")
+                                        .stacking(StatStackingType.PARALLEL)
                                         .initialValue(0.025D, 0.05D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.25003D)
                                         .formatValue(value -> MathUtils.round(value, 2))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("fall_reduction_per_size")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("fall_resistance").isEnabled())
+                                                .build())
                                         .initialValue(0.15D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.00048D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("target_loss_chance_per_size")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("target_escape").isEnabled())
+                                                .build())
                                         .initialValue(0.015D, 0.25D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.99988D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("target_loss_radius")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.PARALLEL)
+                                                .condition(ability -> ability.getRankModifierData("target_escape").isEnabled())
+                                                .build())
                                         .initialValue(3D, 5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 14.9925D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("evasion_per_size")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getRankModifierData("evasion").isEnabled())
+                                                .build())
                                         .initialValue(0.1D, 0.25D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 0.50025D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
@@ -118,7 +133,8 @@ public class CharmOfShrinkingItem extends RAWearableRelicItem {
 
         if (!ability.canPlayerUse(player)) {
             setMovingTicks(stack, 0);
-            applyScaleModifier(player, currentScale);
+            refreshScale(player);
+
             return;
         }
 
@@ -138,30 +154,34 @@ public class CharmOfShrinkingItem extends RAWearableRelicItem {
         newScale = clampScale(newScale);
 
         setCurrentScale(stack, newScale);
-        applyScaleModifier(player, newScale);
+        var source = refreshScale(player);
 
-        if (newScale < 1D && ability.getMode().equals("shrink") && player.tickCount % 20 == 0)
-            ability.getStatisticData().getMetricData("shrink_duration").addValue(1D);
+        if (source == stack) {
+            if (newScale < 1D && ability.getMode().equals("shrink") && player.tickCount % 20 == 0)
+                ability.getStatisticData().getMetricData("shrink_duration").addValue(1D);
 
-        var horizontalSpeedSqr = Math.max(
-                player.getKnownMovement().horizontalDistanceSqr(),
-                player.getDeltaMovement().horizontalDistanceSqr()
-        );
+            var horizontalSpeedSqr = Math.max(
+                    player.getKnownMovement().horizontalDistanceSqr(),
+                    player.getDeltaMovement().horizontalDistanceSqr()
+            );
 
-        if (newScale < 1D && horizontalSpeedSqr > 1.0E-6D) {
-            var movingTicks = getMovingTicks(stack) + 1;
+            if (newScale < 1D && horizontalSpeedSqr > 1.0E-6D) {
+                var movingTicks = getMovingTicks(stack) + 1;
 
-            if (movingTicks >= 100) {
-                var cycles = movingTicks / 100;
-                var shrinkDelta = Math.max(0D, 1D - newScale);
+                if (movingTicks >= 100) {
+                    var cycles = movingTicks / 100;
+                    var shrinkDelta = Math.max(0D, 1D - newScale);
 
-                if (shrinkDelta > 0D)
-                    relicData.getLevelingData().addExperience("size", "moving_shrink", cycles * shrinkDelta);
+                    if (shrinkDelta > 0D)
+                        relicData.getLevelingData().addExperience("size", "moving_shrink", cycles * shrinkDelta);
 
-                movingTicks %= 100;
+                    movingTicks %= 100;
+                }
+
+                setMovingTicks(stack, movingTicks);
             }
-
-            setMovingTicks(stack, movingTicks);
+        } else {
+            setMovingTicks(stack, 0);
         }
 
         if (!ability.getRankModifierData("target_escape").isEnabled() || newScale >= 1D || player.tickCount % 20 != 0)
@@ -192,31 +212,31 @@ public class CharmOfShrinkingItem extends RAWearableRelicItem {
         if (stack.getItem() == newStack.getItem())
             return;
 
-        if (slotContext.entity() instanceof Player player && !player.level().isClientSide())
-            removeScaleModifier(player);
-
         setCurrentScale(stack, 1D);
+
+        if (slotContext.entity() instanceof Player player && !player.level().isClientSide())
+            refreshScale(player);
+
         setMovingTicks(stack, 0);
     }
 
-    private void applyScaleModifier(Player player, double scale) {
+    private ItemStack refreshScale(Player player) {
         var attribute = player.getAttribute(Attributes.SCALE);
 
         if (attribute == null)
-            return;
+            return ItemStack.EMPTY;
 
-        var amount = clampScale(scale) - 1D;
+        var smallest = RelicStacks.of(player, this, "size").best(CharmOfShrinkingItem::getShrinkDelta);
 
-        attribute.addOrUpdateTransientModifier(new AttributeModifier(SCALE_MODIFIER_ID, amount, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
-    }
+        if (smallest == null) {
+            attribute.removeModifier(SCALE_MODIFIER_ID);
 
-    private void removeScaleModifier(Player player) {
-        var attribute = player.getAttribute(Attributes.SCALE);
+            return ItemStack.EMPTY;
+        }
 
-        if (attribute == null)
-            return;
+        attribute.addOrUpdateTransientModifier(new AttributeModifier(SCALE_MODIFIER_ID, -smallest.value(), AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
 
-        attribute.removeModifier(new AttributeModifier(SCALE_MODIFIER_ID, 0D, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+        return smallest.entry().stack();
     }
 
     private double getCurrentScale(ItemStack stack) {
@@ -252,6 +272,10 @@ public class CharmOfShrinkingItem extends RAWearableRelicItem {
         return Math.max(0.125D, Math.min(10D, scale));
     }
 
+    private static double getShrinkDelta(RelicStacks.Entry entry) {
+        return 1D - ((CharmOfShrinkingItem) entry.relic()).getCurrentScale(entry.stack());
+    }
+
     @EventBusSubscriber(modid = ReliquifiedArtifacts.MODID)
     public static class CommonEvents {
         @SubscribeEvent
@@ -260,56 +284,29 @@ public class CharmOfShrinkingItem extends RAWearableRelicItem {
                 return;
 
             var isFallDamage = event.getSource().is(DamageTypes.FALL);
-            var fallReduction = 0D;
-            var evasionChance = 0D;
-            var fallContributions = new java.util.LinkedHashMap<RelicStacks.Entry, Double>();
-            var evasionContributions = new java.util.LinkedHashMap<RelicStacks.Entry, Double>();
+            var lookup = RelicStacks.lookup(player, ModItems.CHARM_OF_SHRINKING.value(), "size");
+            var shrink = lookup.active(ability -> true).max(CharmOfShrinkingItem::getShrinkDelta);
 
-            for (var entry : RelicStackingUtils.stacks(player, ModItems.CHARM_OF_SHRINKING.value(), "size")) {
-                var scale = ((CharmOfShrinkingItem) entry.relic()).getCurrentScale(entry.stack());
+            if (shrink <= 0D)
+                return;
 
-                if (scale >= 1D)
-                    continue;
+            var fallBest = isFallDamage ? lookup.forStat("fall_reduction_per_size").best(entry -> entry.stat("fall_reduction_per_size")) : null;
+            var evasionBest = lookup.forStat("evasion_per_size").best(entry -> entry.stat("evasion_per_size"));
 
-                var shrinkDelta = 1D - scale;
-
-                if (isFallDamage && entry.rank("fall_resistance")) {
-                    var reduction = Math.max(0D, Math.min(1D, shrinkDelta * Math.max(0D, entry.stat("fall_reduction_per_size"))));
-
-                    if (reduction > 0D) {
-                        fallReduction += reduction;
-                        fallContributions.put(entry, reduction);
-                    }
-                }
-
-                if (entry.rank("evasion")) {
-                    var chance = Math.max(0D, Math.min(1D, shrinkDelta * Math.max(0D, entry.stat("evasion_per_size"))));
-
-                    if (chance > 0D) {
-                        evasionChance += chance;
-                        evasionContributions.put(entry, chance);
-                    }
-                }
-            }
-
-            if (isFallDamage && fallReduction > 0D) {
+            if (fallBest != null) {
                 var baseDamage = event.getAmount();
-                var reducedDamage = (float) Math.max(0D, baseDamage * (1D - Math.min(1D, fallReduction)));
+                var reducedDamage = (float) Math.max(0D, baseDamage * (1D - Math.min(1D, shrink * fallBest.value())));
                 var reduced = Math.max(0F, baseDamage - reducedDamage);
 
                 event.setAmount(reducedDamage);
 
                 if (reduced > 0F) {
-                    for (var contribution : fallContributions.entrySet()) {
-                        var share = reduced * contribution.getValue() / fallReduction;
-
-                        contribution.getKey().addExperience("fall_reduced", share);
-                        contribution.getKey().addMetric("fall_damage_reduced", share);
-                    }
+                    fallBest.entry().addExperience("fall_reduced", reduced);
+                    fallBest.entry().addMetric("fall_damage_reduced", reduced);
                 }
             }
 
-            if (evasionChance <= 0D || player.getRandom().nextDouble() > Math.min(1D, evasionChance))
+            if (evasionBest == null || player.getRandom().nextDouble() > Math.min(1D, shrink * evasionBest.value()))
                 return;
 
             var avoidedDamage = Math.max(0F, event.getAmount());
@@ -317,11 +314,9 @@ public class CharmOfShrinkingItem extends RAWearableRelicItem {
             event.setAmount(0F);
             event.setCanceled(true);
 
-            for (var entry : evasionContributions.keySet()) {
-                entry.addExperience("evasion_parry", 1D);
-                entry.addMetric("evasion_misses", 1D);
-                entry.addMetric("evasion_damage_avoided", avoidedDamage);
-            }
+            evasionBest.entry().addExperience("evasion_parry", 1D);
+            evasionBest.entry().addMetric("evasion_misses", 1D);
+            evasionBest.entry().addMetric("evasion_damage_avoided", avoidedDamage);
         }
     }
 }

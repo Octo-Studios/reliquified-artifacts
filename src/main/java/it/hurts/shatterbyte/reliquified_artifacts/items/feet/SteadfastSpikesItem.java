@@ -5,9 +5,9 @@ import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModItems;
 import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
+import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
 import it.hurts.shatterbyte.reliquified_artifacts.network.packets.SteadfastSpikesPacket;
-import it.hurts.sskirillss.relics.utils.RelicStackingUtils;
 import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
 import it.hurts.sskirillss.relics.api.relics.AbilityStatisticTemplate;
@@ -16,7 +16,10 @@ import it.hurts.sskirillss.relics.api.relics.abilities.AbilitiesTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.AbilityTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourceTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStacking;
+import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.network.NetworkHandler;
 import it.hurts.sskirillss.relics.utils.MathUtils;
@@ -38,6 +41,7 @@ public class SteadfastSpikesItem extends RAWearableRelicItem {
                                 .rankModifier(3, "crouch")
                                 .rankModifier(5, "anchor")
                                 .stat(AbilityStatTemplate.builder("modifier")
+                                        .stacking(StatStackingType.SEQUENTIAL)
                                         .initialValue(0.15D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.00048D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
@@ -51,6 +55,9 @@ public class SteadfastSpikesItem extends RAWearableRelicItem {
                                 .modes("enabled", "disabled")
                                 .rankModifier(1, "damage_resistance")
                                 .stat(AbilityStatTemplate.builder("damage_resistance")
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
+                                                .condition(ability -> ability.getMode().equals("enabled") && ability.getRankModifierData("damage_resistance").isEnabled())
+                                                .build())
                                         .initialValue(0.15D, 0.35D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.00048D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
@@ -81,6 +88,9 @@ public class SteadfastSpikesItem extends RAWearableRelicItem {
         if (!ability.canPlayerUse(player) || !ability.getMode().equals("enabled") || !player.level().isClientSide() || !isWallSliding(player))
             return;
 
+        if (!RelicStacks.of(player, ModItems.STEADFAST_SPIKES.value(), "wall_slide", data -> data.getMode().equals("enabled")).isController(stack))
+            return;
+
         NetworkHandler.sendToServer(new SteadfastSpikesPacket());
 
         player.setDeltaMovement(player.getDeltaMovement().x, -0.05D, player.getDeltaMovement().z);
@@ -97,14 +107,19 @@ public class SteadfastSpikesItem extends RAWearableRelicItem {
     }
 
     public static boolean isAnchorActive(Player player) {
-        return isStandingStill(player) && RelicStackingUtils.stacks(player, ModItems.STEADFAST_SPIKES.value(), "resistance").any("anchor");
+        return isStandingStill(player) && RelicStacks.of(player, ModItems.STEADFAST_SPIKES.value(), "resistance").any("anchor");
     }
 
-    private static double getTotalResistance(Player player, RelicStacks stacks) {
+    private static double getTotalResistance(Player player) {
         var total = 0D;
+        var stacking = RelicStacks.lookup(player, ModItems.STEADFAST_SPIKES.value(), "resistance").stacking("modifier");
 
-        for (var entry : stacks)
-            total += getEffectiveResistance(player, entry.stat("modifier"), entry.rank("crouch"), entry.rank("anchor"));
+        for (var entry : stacking.entries()) {
+            var source = entry.source();
+            var resistance = getEffectiveResistance(player, entry.contribution(), source.rank("crouch"), source.rank("anchor"));
+
+            total = StatStackingType.combineReductions(total, resistance);
+        }
 
         return Math.min(1D, total);
     }
@@ -121,6 +136,26 @@ public class SteadfastSpikesItem extends RAWearableRelicItem {
         return resistance;
     }
 
+    public long getLastSlideTick(ItemStack stack) {
+        return stack.getOrDefault(RADataComponent.STEADFAST_SPIKES_LAST_SLIDE_TICK.get(), Long.MIN_VALUE / 2L);
+    }
+
+    public void setLastSlideTick(ItemStack stack, long tick) {
+        stack.set(RADataComponent.STEADFAST_SPIKES_LAST_SLIDE_TICK.get(), tick);
+    }
+
+    public int getSlideTicks(ItemStack stack) {
+        return Math.max(0, stack.getOrDefault(RADataComponent.STEADFAST_SPIKES_SLIDE_TICKS.get(), 0));
+    }
+
+    public void setSlideTicks(ItemStack stack, int ticks) {
+        stack.set(RADataComponent.STEADFAST_SPIKES_SLIDE_TICKS.get(), Math.max(0, ticks));
+    }
+
+    private boolean isSliding(ItemStack stack, long gameTime) {
+        return gameTime - getLastSlideTick(stack) <= 2L;
+    }
+
     private static boolean isWallSliding(Player player) {
         return !player.onGround() && player.horizontalCollision && player.getDeltaMovement().y < -1.0E-3D;
     }
@@ -132,21 +167,20 @@ public class SteadfastSpikesItem extends RAWearableRelicItem {
             if (!(event.getEntity() instanceof Player player) || player.level().isClientSide() || event.getNewDamage() <= 0F)
                 return;
 
-            for (var entry : RelicStackingUtils.stacks(player, ModItems.STEADFAST_SPIKES.value(), "resistance"))
-                entry.addExperience("damage_taken", 1D);
+            var entries = RelicStacks.lookup(player, ModItems.STEADFAST_SPIKES.value(), "resistance").stacking("modifier").entries();
+
+            if (!entries.isEmpty())
+                entries.getFirst().source().addExperience("damage_taken", 1D);
         }
 
         @SubscribeEvent
         public static void onLivingIncomingDamage(LivingIncomingDamageEvent event) {
-            if (!(event.getEntity() instanceof Player player) || player.level().isClientSide() || event.getAmount() <= 0F || !isWallSliding(player))
+            if (!(event.getEntity() instanceof Player player) || player.level().isClientSide() || event.getAmount() <= 0F)
                 return;
 
-            var resistance = 0D;
-
-            for (var entry : RelicStackingUtils.stacks(player, ModItems.STEADFAST_SPIKES.value(), "wall_slide", data -> data.getMode().equals("enabled")).withRank("damage_resistance"))
-                resistance += Math.max(0D, Math.min(1D, entry.stat("damage_resistance")));
-
-            resistance = Math.min(1D, resistance);
+            var sliding = RelicStacks.forStat(player, ModItems.STEADFAST_SPIKES.value(), "wall_slide", "damage_resistance")
+                    .filter(entry -> ((SteadfastSpikesItem) entry.relic()).isSliding(entry.stack(), player.level().getGameTime()));
+            var resistance = Math.clamp(StatStacking.fromParticipants(sliding, "damage_resistance").total().orElse(0D), 0D, 1D);
 
             if (resistance <= 0D)
                 return;
@@ -159,7 +193,7 @@ public class SteadfastSpikesItem extends RAWearableRelicItem {
             if (!(event.getEntity() instanceof Player player))
                 return;
 
-            var resistance = getTotalResistance(player, RelicStackingUtils.stacks(player, ModItems.STEADFAST_SPIKES.value(), "resistance"));
+            var resistance = getTotalResistance(player);
 
             if (resistance <= 0D)
                 return;
@@ -176,7 +210,7 @@ public class SteadfastSpikesItem extends RAWearableRelicItem {
                     || player.isInWater() || player.isInLava() || player.isSwimming())
                 return;
 
-            var resistance = getTotalResistance(player, RelicStackingUtils.stacks(player, ModItems.STEADFAST_SPIKES.value(), "resistance"));
+            var resistance = getTotalResistance(player);
 
             if (resistance <= 0D)
                 return;
