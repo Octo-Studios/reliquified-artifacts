@@ -63,7 +63,7 @@ public class CharmOfSinkingItem extends RAWearableRelicItem {
                                         .stacking(AbilityStatStackingTemplate.builder(StatStackingType.BEST)
                                                 .condition(ability -> ability.getRankModifierData("immortality").isEnabled())
                                                 .build())
-                                        .initialValue(10D, 15D)
+                                        .initialValue(15D, 10D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 7.4925D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())

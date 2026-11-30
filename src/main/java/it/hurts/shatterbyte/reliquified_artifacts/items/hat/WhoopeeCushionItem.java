@@ -92,7 +92,7 @@ public class WhoopeeCushionItem extends RAWearableRelicItem {
                                         .build())
                                 .stat(AbilityStatTemplate.builder("cooldown")
                                         .stacking(StatStackingType.PARALLEL)
-                                        .initialValue(7.5D, 10D)
+                                        .initialValue(10D, 7.5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 1.2955D)
                                         .formatValue(value -> MathUtils.round(value, 1))
                                         .build())
