@@ -33,8 +33,6 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 
-import java.util.LinkedHashMap;
-
 public class ShockPendantItem extends RAWearableRelicItem {
     @Override
     public RelicTemplate constructDefaultRelicTemplate() {
@@ -169,9 +167,8 @@ public class ShockPendantItem extends RAWearableRelicItem {
             var attacker = event.getSource().getEntity() instanceof LivingEntity living && living != entity ? living : null;
             var lightningDamage = event.getSource().is(DamageTypes.LIGHTNING_BOLT);
             var gameTime = entity.level().getGameTime();
-            var entries = RelicStacks.of(entity, ModItems.SHOCK_PENDANT.value(), "shock");
-            var tremorDuration = 0D;
-            var tremorEntries = new LinkedHashMap<RelicStacks.Entry, Double>();
+            var lookup = RelicStacks.lookup(entity, ModItems.SHOCK_PENDANT.value(), "shock");
+            var entries = lookup.active(ability -> true);
 
             for (var entry : entries) {
                 var stack = entry.stack();
@@ -210,16 +207,6 @@ public class ShockPendantItem extends RAWearableRelicItem {
                         }
                     }
                 }
-
-                if (ability.getRankModifierData("tremor").isEnabled()) {
-                    var currentChance = Math.max(0D, Math.min(1D, ability.getStatData("tremor_chance").getValue()));
-                    var currentDuration = Math.max(0D, ability.getStatData("tremor_duration").getStackedValue());
-
-                    if (attacker != null && currentChance > 0D && currentDuration > 0D && entity.getRandom().nextDouble() <= currentChance) {
-                        tremorDuration += currentDuration;
-                        tremorEntries.put(entry, currentDuration);
-                    }
-                }
             }
 
             var resistance = entries.withRank("resistance").getController();
@@ -238,16 +225,30 @@ public class ShockPendantItem extends RAWearableRelicItem {
                 }
             }
 
-            if (attacker != null && tremorDuration > 0D) {
-                var durationTicks = Math.max(1, (int) Math.round(tremorDuration * 20D));
-                if (!attacker.addEffect(new MobEffectInstance(RelicsMobEffects.TREMOR, durationTicks, 0, false, true)))
-                    return;
+            if (attacker == null)
+                return;
 
-                for (var contribution : tremorEntries.entrySet()) {
-                    contribution.getKey().addExperience("tremor_applied", 1D);
-                    contribution.getKey().addMetric("tremor_duration", contribution.getValue());
-                }
-            }
+            var triggered = lookup.forStat("tremor_chance").filter(entry -> entity.getRandom().nextDouble() < entry.stat("tremor_chance"));
+
+            if (triggered.isEmpty())
+                return;
+
+            var duration = lookup.stacking("tremor_duration");
+            var seconds = duration.total().orElse(0D);
+
+            if (seconds <= 0D)
+                return;
+
+            var durationTicks = Math.max(1, (int) Math.round(seconds * 20D));
+
+            if (!attacker.addEffect(new MobEffectInstance(RelicsMobEffects.TREMOR, durationTicks, 0, false, true)))
+                return;
+
+            for (var entry : triggered)
+                entry.addExperience("tremor_applied", 1D);
+
+            for (var entry : duration.entries())
+                entry.source().addMetric("tremor_duration", entry.contribution());
         }
     }
 }
