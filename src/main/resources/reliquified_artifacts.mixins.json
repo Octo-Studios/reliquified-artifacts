@@ -22,6 +22,7 @@
   ],
   "client": [
     "render.BeltModelMixin",
+    "render.CuriosRenderingHandlerMixin",
     "render.GameRendererMixin",
     "render.HumanoidModelMixin"
   ],
