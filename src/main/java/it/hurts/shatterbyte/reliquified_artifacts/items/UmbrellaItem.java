@@ -53,7 +53,7 @@ import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import java.awt.*;
 
 public class UmbrellaItem extends RARelicItem {
-    private static final int BOUNCE_ITEM_COOLDOWN_TICKS = 10;
+    private static final int BOUNCE_COOLDOWN_TICKS = 10;
 
     @Override
     public RelicTemplate constructDefaultRelicTemplate() {
@@ -152,7 +152,7 @@ public class UmbrellaItem extends RARelicItem {
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         var stack = player.getItemInHand(hand);
 
-        if (getCooldown(stack) > 0)
+        if (getShieldCooldown(stack) > 0)
             return InteractionResultHolder.pass(stack);
 
         if (!canUseShield(player, stack))
@@ -192,10 +192,14 @@ public class UmbrellaItem extends RARelicItem {
             return;
         }
 
-        var cooldown = getCooldown(stack);
+        var shieldCooldown = getShieldCooldown(stack);
+        var bounceCooldown = getBounceCooldown(stack);
 
-        if (cooldown > 0)
-            stack.set(RADataComponent.UMBRELLA_COOLDOWN.get(), cooldown - 1);
+        if (shieldCooldown > 0)
+            stack.set(RADataComponent.UMBRELLA_COOLDOWN.get(), shieldCooldown - 1);
+
+        if (bounceCooldown > 0)
+            stack.set(RADataComponent.UMBRELLA_BOUNCE_COOLDOWN.get(), bounceCooldown - 1);
 
         setShowShieldBar(stack, isUsingShield(player, stack));
 
@@ -319,9 +323,13 @@ public class UmbrellaItem extends RARelicItem {
 
         setBounceCount(stack, getBounceCount(stack) + 1);
         setBounceLandingRequired(stack, true);
-        startCooldown(stack, BOUNCE_ITEM_COOLDOWN_TICKS);
+
+        stack.set(RADataComponent.UMBRELLA_BOUNCE_COOLDOWN.get(), BOUNCE_COOLDOWN_TICKS);
+
         applyVanishingOnBounce(player, stack);
+
         ability.getStatisticData().getMetricData("bounces_done").addValue(1D);
+
         this.getRelicData(player, stack).getLevelingData().addExperience("glider", "bounce", 1D);
 
         player.level().playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.ENDER_DRAGON_FLAP, SoundSource.MASTER, 1F, 2F);
@@ -390,7 +398,7 @@ public class UmbrellaItem extends RARelicItem {
                 var cooldownTicks = getShieldCooldownTicks(player, stack);
 
                 if (cooldownTicks > 0)
-                    startCooldown(stack, cooldownTicks);
+                    startShieldCooldown(stack, cooldownTicks);
             }
 
             setShieldHitCount(stack, 0);
@@ -477,18 +485,22 @@ public class UmbrellaItem extends RARelicItem {
         };
     }
 
-    private static int getCooldown(ItemStack stack) {
+    private static int getBounceCooldown(ItemStack stack) {
+        return stack.getOrDefault(RADataComponent.UMBRELLA_BOUNCE_COOLDOWN.get(), 0);
+    }
+
+    private static int getShieldCooldown(ItemStack stack) {
         return stack.getOrDefault(RADataComponent.UMBRELLA_COOLDOWN.get(), 0);
     }
 
-    private static void startCooldown(ItemStack stack, int ticks) {
+    private static void startShieldCooldown(ItemStack stack, int ticks) {
         stack.set(RADataComponent.UMBRELLA_COOLDOWN.get(), ticks);
         stack.set(RADataComponent.UMBRELLA_COOLDOWN_DURATION.get(), ticks);
     }
 
     private static ItemStack getHeldUmbrella(Player player) {
         for (var stack : player.getHandSlots()) {
-            if (stack.getItem() instanceof UmbrellaItem relic && getCooldown(stack) == 0
+            if (stack.getItem() instanceof UmbrellaItem relic && getBounceCooldown(stack) == 0
                     && relic.canUseBounce(player, stack) && relic.hasBounceCharges(player, stack))
                 return stack;
         }
@@ -603,18 +615,18 @@ public class UmbrellaItem extends RARelicItem {
 
     @Override
     public boolean isBarVisible(ItemStack stack) {
-        if (getCooldown(stack) > 0)
+        if (getShieldCooldown(stack) > 0)
             return true;
 
         if (isShowingShieldBar(stack))
             return getShieldMaxHits(stack) > 0;
 
-        return getMaxBounces(stack) > 0;
+        return getBounceCooldown(stack) > 0 || getMaxBounces(stack) > 0;
     }
 
     @Override
     public int getBarWidth(ItemStack stack) {
-        var cooldown = getCooldown(stack);
+        var cooldown = getShieldCooldown(stack);
 
         if (cooldown > 0)
             return Math.round(13F * (1F - (float) cooldown / stack.get(RADataComponent.UMBRELLA_COOLDOWN_DURATION.get())));
@@ -629,6 +641,11 @@ public class UmbrellaItem extends RARelicItem {
 
             return Math.max(0, Math.min(13, Math.round(13F * remaining / (float) maxHits)));
         }
+
+        var bounceCooldown = getBounceCooldown(stack);
+
+        if (bounceCooldown > 0)
+            return Math.round(13F * (1F - (float) bounceCooldown / BOUNCE_COOLDOWN_TICKS));
 
         var maxBounces = getMaxBounces(stack);
 
@@ -722,7 +739,7 @@ public class UmbrellaItem extends RARelicItem {
                 var cooldownTicks = relic.getShieldCooldownTicks(player, stack);
 
                 if (cooldownTicks > 0)
-                    startCooldown(stack, cooldownTicks);
+                    startShieldCooldown(stack, cooldownTicks);
 
                 relic.setShieldHitCount(stack, 0);
 
@@ -773,7 +790,7 @@ public class UmbrellaItem extends RARelicItem {
             player.hasImpulse = true;
             player.fallDistance = 0F;
 
-            startCooldown(stack, BOUNCE_ITEM_COOLDOWN_TICKS);
+            stack.set(RADataComponent.UMBRELLA_BOUNCE_COOLDOWN.get(), BOUNCE_COOLDOWN_TICKS);
         }
 
         @SubscribeEvent

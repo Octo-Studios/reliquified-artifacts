@@ -21,6 +21,7 @@ public class RADataComponent {
 
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> UMBRELLA_COOLDOWN = construct("umbrella/cooldown", Codec.INT);
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> UMBRELLA_COOLDOWN_DURATION = construct("umbrella/cooldown_duration", Codec.INT);
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> UMBRELLA_BOUNCE_COOLDOWN = construct("umbrella/bounce_cooldown", Codec.INT);
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> UMBRELLA_BOUNCE_COUNT = construct("umbrella/bounce_count", Codec.INT);
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> UMBRELLA_MAX_BOUNCES = construct("umbrella/max_bounces", Codec.INT);
     public static final DeferredHolder<DataComponentType<?>, DataComponentType<Integer>> UMBRELLA_BOUNCE_RECHARGE_TIMER = construct("umbrella/bounce_recharge_timer", Codec.INT);
