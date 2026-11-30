@@ -3,6 +3,7 @@ package it.hurts.shatterbyte.reliquified_artifacts.items.hat;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModAttributes;
+import it.hurts.shatterbyte.reliquified_artifacts.ReliquifiedArtifacts;
 import it.hurts.shatterbyte.reliquified_artifacts.items.base.RAWearableRelicItem;
 import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.api.relics.AbilityMetricTemplate;
@@ -42,13 +43,16 @@ public class DrinkingHatItem extends RAWearableRelicItem {
                                 .rankModifier(3, "nutrition")
                                 .rankModifier(5, "healing")
                                 .stat(AbilityStatTemplate.builder("speed")
-                                        .stacking(StatStackingType.MULTIPLICATIVE)
+                                        .stacking(AbilityStatStackingTemplate.builder(StatStackingType.MULTIPLICATIVE)
+                                                .group(ReliquifiedArtifacts.MODID, "drinking", "speed")
+                                                .build())
                                         .initialValue(0.25D, 0.5D)
                                         .targetValue(RelicsScalingModels.MULTIPLICATIVE_BASE.get(), 2.50025D)
                                         .formatValue(value -> (int) MathUtils.round(value * 100D, 0))
                                         .build())
                                 .stat(AbilityStatTemplate.builder("hunger")
                                         .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .group(ReliquifiedArtifacts.MODID, "drinking", "hunger")
                                                 .condition(ability -> ability.getRankModifierData("nutrition").isEnabled())
                                                 .build())
                                         .rounding(Math::round)
@@ -58,6 +62,7 @@ public class DrinkingHatItem extends RAWearableRelicItem {
                                         .build())
                                 .stat(AbilityStatTemplate.builder("health")
                                         .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .group(ReliquifiedArtifacts.MODID, "drinking", "health")
                                                 .condition(ability -> ability.getRankModifierData("healing").isEnabled())
                                                 .build())
                                         .initialValue(2.5D, 5D)
@@ -66,6 +71,7 @@ public class DrinkingHatItem extends RAWearableRelicItem {
                                         .build())
                                 .stat(AbilityStatTemplate.builder("air")
                                         .stacking(AbilityStatStackingTemplate.builder(StatStackingType.ADDITIVE)
+                                                .group(ReliquifiedArtifacts.MODID, "drinking", "air")
                                                 .condition(ability -> ability.getRankModifierData("breathing").isEnabled())
                                                 .build())
                                         .rounding(Math::round)
