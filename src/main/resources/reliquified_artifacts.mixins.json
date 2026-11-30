@@ -11,6 +11,7 @@
     "AbstractVillagerMixin",
     "EntityMixin",
     "LivingEntityMixin",
+    "PlayerMixin",
     "CreeperMixin",
     "VillagerMixin",
     "compat.sophisticatedbackpacks.CommonEventHandlerMixin",

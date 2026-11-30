@@ -30,7 +30,6 @@ import it.hurts.sskirillss.relics.utils.RelicStacks;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.tags.DamageTypeTags;
-import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
@@ -38,7 +37,6 @@ import net.minecraft.world.item.ItemStack;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.common.NeoForgeMod;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
@@ -367,17 +365,6 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
         private static int lastStopPressTick = -1000;
 
         @SubscribeEvent
-        public static void onClientTick(ClientTickEvent.Post event) {
-            var player = Minecraft.getInstance().player;
-
-            if (player == null || player.getForcedPose() != Pose.SWIMMING)
-                return;
-
-            if (!isAnyHovering(player))
-                player.setForcedPose(null);
-        }
-
-        @SubscribeEvent
         public static void onKeyInput(InputEvent.Key event) {
             var minecraft = Minecraft.getInstance();
             var player = minecraft.player;
@@ -467,17 +454,8 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
                 EntityUtils.resetAttribute(slot.slotContext(), stack, NeoForgeMod.SWIM_SPEED, (float) speedBonus, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
             }
 
-            if (!hovering) {
-                event.setResult(EventResult.PASS);
-
-                player.setForcedPose(null);
-
-                return;
-            }
-
-            event.setResult(EventResult.SUCCESS);
-
-            player.setForcedPose(Pose.SWIMMING);
+            if (hovering)
+                event.setResult(EventResult.SUCCESS);
         }
 
         @SubscribeEvent
