@@ -33,6 +33,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.level.BlockDropsEvent;
@@ -331,32 +332,32 @@ public class LuckyScarfItem extends RAWearableRelicItem {
 
     @EventBusSubscriber(modid = ReliquifiedArtifacts.MODID)
     public static class CommonEvents {
-        @SubscribeEvent
+        @SubscribeEvent(priority = EventPriority.LOWEST, receiveCanceled = true)
         public static void onBlockDrops(BlockDropsEvent event) {
-            if (!(event.getBreaker() instanceof Player player) || player.level().isClientSide() || event.isCanceled() )
+            if (!(event.getBreaker() instanceof Player player))
                 return;
 
             var blockPos = event.getPos().asLong();
 
             for (var stack : EntityUtils.findEquippedCurios(player, ModItems.LUCKY_SCARF.value())) {
-                if (!(stack.getItem() instanceof LuckyScarfItem relic))
+                if (!(stack.getItem() instanceof LuckyScarfItem relic) || relic.getLastBlockPos(stack) != blockPos)
                     continue;
 
                 var pendingBonus = relic.getPendingFortuneBonus(stack);
 
-                if (pendingBonus <= 0 || relic.getLastBlockPos(stack) != blockPos)
-                    continue;
-
-                var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("fortune");
-
-                if (!ability.canPlayerUse(player) || event.getDrops().isEmpty()) {
-                    relic.resetFortuneRollState(stack);
-                    continue;
-                }
-
-                relic.getRelicData(player, stack).getLevelingData().addExperience("fortune", "bonus_fortune", pendingBonus);
-                ability.getStatisticData().getMetricData("bonus_fortune_procs").addValue(pendingBonus);
                 relic.resetFortuneRollState(stack);
+
+                if (pendingBonus <= 0 || event.isCanceled() || event.getDrops().isEmpty())
+                    continue;
+
+                var relicData = relic.getRelicData(player, stack);
+                var ability = relicData.getAbilitiesData().getAbilityData("fortune");
+
+                if (!ability.canPlayerUse(player))
+                    continue;
+
+                relicData.getLevelingData().addExperience("fortune", "bonus_fortune", pendingBonus);
+                ability.getStatisticData().getMetricData("bonus_fortune_procs").addValue(pendingBonus);
             }
         }
     }
