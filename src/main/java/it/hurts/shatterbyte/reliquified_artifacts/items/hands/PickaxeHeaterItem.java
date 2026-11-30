@@ -35,6 +35,7 @@ import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.level.BlockDropsEvent;
 import top.theillusivec4.curios.api.SlotContext;
 
+import java.util.ArrayList;
 
 public class PickaxeHeaterItem extends RAWearableRelicItem {
     @Override
@@ -220,7 +221,7 @@ public class PickaxeHeaterItem extends RAWearableRelicItem {
         setPendingFortuneBonus(stack, -1);
     }
 
-    private ItemStack getSmeltingResult(BlockDropsEvent event, ItemStack dropStack) {
+    private static ItemStack getSmeltingResult(BlockDropsEvent event, ItemStack dropStack) {
         if (dropStack.isEmpty())
             return ItemStack.EMPTY;
 
@@ -262,7 +263,7 @@ public class PickaxeHeaterItem extends RAWearableRelicItem {
                 }
             }
 
-            var source = (RelicStacks.Entry) null;
+            var successfulHeaters = new ArrayList<RelicStacks.Entry>();
 
             for (var entry : RelicStacks.of(player, ModItems.PICKAXE_HEATER.value(), "heating")) {
                 var relic = (PickaxeHeaterItem) entry.relic();
@@ -295,18 +296,17 @@ public class PickaxeHeaterItem extends RAWearableRelicItem {
                         relic.setSmeltPityStacks(relicStack, 0);
                 }
 
-                if (success && source == null)
-                    source = entry;
+                if (success)
+                    successfulHeaters.add(entry);
             }
 
-            if (source == null)
+            if (successfulHeaters.isEmpty())
                 return;
 
-            var relic = (PickaxeHeaterItem) source.relic();
             var smeltedBlock = false;
 
             for (var dropEntity : event.getDrops()) {
-                var smelted = relic.getSmeltingResult(event, dropEntity.getItem());
+                var smelted = getSmeltingResult(event, dropEntity.getItem());
 
                 if (smelted.isEmpty())
                     continue;
@@ -318,8 +318,10 @@ public class PickaxeHeaterItem extends RAWearableRelicItem {
             if (!smeltedBlock)
                 return;
 
-            source.addExperience("smelted_block", 1D);
-            source.addMetric("smelted_blocks", 1D);
+            for (var entry : successfulHeaters) {
+                entry.addExperience("smelted_block", 1D);
+                entry.addMetric("smelted_blocks", 1D);
+            }
         }
 
         @SubscribeEvent
