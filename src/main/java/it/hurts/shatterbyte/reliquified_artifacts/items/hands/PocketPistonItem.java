@@ -17,14 +17,16 @@ import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.AbilityTargetingTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.SelectorType;
 import it.hurts.sskirillss.relics.init.RelicsMobEffects;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.utils.MathUtils;
+import it.hurts.sskirillss.relics.utils.TargetingUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.effect.MobEffectInstance;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
@@ -44,6 +46,7 @@ public class PocketPistonItem extends RAWearableRelicItem {
         return RelicTemplate.builder()
                 .abilities(AbilitiesTemplate.builder()
                         .ability(AbilityTemplate.builder("piston")
+                                .targeting(AbilityTargetingTemplate.builder(SelectorType.HARMFUL).build())
                                 .rankModifier(1, "repulse")
                                 .rankModifier(3, "distance_power")
                                 .rankModifier(5, "long_reach_stun")
@@ -190,8 +193,13 @@ public class PocketPistonItem extends RAWearableRelicItem {
             if (!(event.getSource().getEntity() instanceof Player player) || event.getSource().getDirectEntity() != player || player.level().isClientSide() || event.getEntity() == player || event.getAmount() <= 0F)
                 return;
 
-            var distance = player.distanceTo(event.getEntity());
+            var target = event.getEntity();
             var lookup = RelicStacks.lookup(player, ModItems.POCKET_PISTON.value(), "piston");
+
+            if (lookup.active(ability -> TargetingUtils.canHarm(player, target, ability)).isEmpty())
+                return;
+
+            var distance = player.distanceTo(target);
             var distanceStacking = lookup.stacking("distance_bonus_per_block");
             var distanceBonusPerBlock = distanceStacking.total().orElse(0D);
             var emptyHandKnockback = player.getMainHandItem().isEmpty() ? lookup.stacking("empty_hand_knockback").total().orElse(0D) : 0D;
@@ -211,10 +219,10 @@ public class PocketPistonItem extends RAWearableRelicItem {
                 }
             }
 
-            if (emptyHandKnockback > 0D && event.getEntity() instanceof LivingEntity target)
+            if (emptyHandKnockback > 0D)
                 KnockbackHelper.apply(target, emptyHandKnockback, new Vec3(player.getX() - target.getX(), player.getY() - target.getY(), player.getZ() - target.getZ()));
 
-            if (stunTicks <= 0 || player.getAttackStrengthScale(0.5F) < 1F || !(event.getEntity() instanceof LivingEntity target))
+            if (stunTicks <= 0 || player.getAttackStrengthScale(0.5F) < 1F)
                 return;
 
             var maxRange = player.getAttributeValue(Attributes.ENTITY_INTERACTION_RANGE);
@@ -238,6 +246,9 @@ public class PocketPistonItem extends RAWearableRelicItem {
             var source = extendedReachSource(player, currentRange, distance);
 
             if (source == null)
+                return;
+
+            if (!TargetingUtils.canHarm(player, event.getEntity(), source.ability()))
                 return;
 
             source.addExperience("extended_hit", 1D);

@@ -17,9 +17,12 @@ import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStacking
 import it.hurts.shatterbyte.reliquified_artifacts.init.RADataComponent;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.AbilityTargetingTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.SelectorType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import it.hurts.sskirillss.relics.utils.RelicStacks;
+import it.hurts.sskirillss.relics.utils.TargetingUtils;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
@@ -39,6 +42,7 @@ public class WitheredBraceletItem extends RAWearableRelicItem {
         return RelicTemplate.builder()
                 .abilities(AbilitiesTemplate.builder()
                         .ability(AbilityTemplate.builder("withering")
+                                .targeting(AbilityTargetingTemplate.builder(SelectorType.HARMFUL).build())
                                 .rankModifier(1, "resistance")
                                 .rankModifier(3, "spread")
                                 .rankModifier(5, "leech")
@@ -186,7 +190,7 @@ public class WitheredBraceletItem extends RAWearableRelicItem {
                 return;
 
             var source = RelicStacks.of(player, ModItems.WITHERED_BRACELET.value(), "withering").getEntries().stream()
-                    .filter(entry -> player.getRandom().nextDouble() < entry.stat("chance"))
+                    .filter(entry -> TargetingUtils.canHarm(player, entity, entry.ability()) && player.getRandom().nextDouble() < entry.stat("chance"))
                     .max(Comparator.comparingDouble((RelicStacks.Entry entry) -> entry.stat("wither_level"))
                             .thenComparingDouble(entry -> entry.stat("wither_duration")));
 
@@ -209,7 +213,7 @@ public class WitheredBraceletItem extends RAWearableRelicItem {
 
             var source = getSource(entity, owner);
 
-            if (source == null || !source.rank("spread"))
+            if (source == null || !source.rank("spread") || !TargetingUtils.canHarm(owner, entity, source.ability()))
                 return;
 
             var radius = source.stat("spread_radius");
@@ -217,7 +221,7 @@ public class WitheredBraceletItem extends RAWearableRelicItem {
             var amplifier = Math.max(0, (int) source.stat("wither_level") - 1);
 
             for (var nearby : level.getEntitiesOfClass(LivingEntity.class, entity.getBoundingBox().inflate(radius), target -> target.isAlive() && target != entity && target != owner)) {
-                if (nearby.distanceToSqr(entity) <= radius * radius)
+                if (nearby.distanceToSqr(entity) <= radius * radius && TargetingUtils.canHarm(owner, nearby, source.ability()))
                     applyWitherFromBracelet(nearby, owner, source, ticks, amplifier);
             }
         }
@@ -236,7 +240,7 @@ public class WitheredBraceletItem extends RAWearableRelicItem {
 
             var source = getSource(target, owner);
 
-            if (source == null || !source.rank("leech"))
+            if (source == null || !source.rank("leech") || !TargetingUtils.canHarm(owner, target, source.ability()))
                 return;
 
             var healthBefore = owner.getHealth();

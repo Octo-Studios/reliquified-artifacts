@@ -17,11 +17,14 @@ import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.AbilityTargetingTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.SelectorType;
 import it.hurts.sskirillss.relics.init.RelicsMobEffects;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import it.hurts.sskirillss.relics.utils.MathUtils;
+import it.hurts.sskirillss.relics.utils.TargetingUtils;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.LivingEntity;
@@ -43,6 +46,7 @@ public class WhoopeeCushionItem extends RAWearableRelicItem {
         return RelicTemplate.builder()
                 .abilities(AbilitiesTemplate.builder()
                         .ability(AbilityTemplate.builder("push")
+                                .targeting(AbilityTargetingTemplate.builder(SelectorType.HARMFUL).build())
                                 .rankModifier(1, "retaliation")
                                 .rankModifier(3, "toxic_cloud")
                                 .rankModifier(5, "paralysis")
@@ -199,7 +203,7 @@ public class WhoopeeCushionItem extends RAWearableRelicItem {
         var strength = Math.max(0.2D, distance * 0.35D);
 
         for (var target : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(distance), entity -> entity.isAlive() && entity != player)) {
-            if (target.distanceToSqr(player) > maxDistanceSq)
+            if (target.distanceToSqr(player) > maxDistanceSq || !TargetingUtils.canHarm(player, target, ability))
                 continue;
 
             KnockbackHelper.apply(target, strength, new Vec3(player.getX() - target.getX(), player.getY() - target.getY(), player.getZ() - target.getZ()));
@@ -233,7 +237,7 @@ public class WhoopeeCushionItem extends RAWearableRelicItem {
                 var maxRadiusSq = radius * radius;
 
                 for (var target : level.getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(radius), entity -> entity.isAlive() && entity != player)) {
-                    if (target.distanceToSqr(player) > maxRadiusSq)
+                    if (target.distanceToSqr(player) > maxRadiusSq || !TargetingUtils.canHarm(player, target, ability))
                         continue;
 
                     if (target.addEffect(new MobEffectInstance(RelicsMobEffects.PARALYSIS, durationTicks, 0, false, true)))
@@ -308,7 +312,8 @@ public class WhoopeeCushionItem extends RAWearableRelicItem {
             for (var entry : RelicStacks.of(player, ModItems.WHOOPEE_CUSHION.value(), "push").withRank("retaliation")) {
                 var relic = (WhoopeeCushionItem) entry.relic();
 
-                if (relic.getCooldownTicks(entry.stack()) > 0)
+                if (relic.getCooldownTicks(entry.stack()) > 0
+                        || event.getSource().getEntity() instanceof LivingEntity attacker && !TargetingUtils.canHarm(player, attacker, entry.ability()))
                     continue;
 
                 var chance = Math.max(0D, Math.min(1D, entry.stat("retaliation_chance")));

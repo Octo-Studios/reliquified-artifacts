@@ -14,11 +14,14 @@ import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.AbilityTargetingTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.SelectorType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import it.hurts.sskirillss.relics.utils.RelicStacks;
+import it.hurts.sskirillss.relics.utils.TargetingUtils;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.LivingEntity;
@@ -37,6 +40,7 @@ public class GoldenHookItem extends RAWearableRelicItem {
         return RelicTemplate.builder()
                 .abilities(AbilitiesTemplate.builder()
                         .ability(AbilityTemplate.builder("hook")
+                                .targeting(AbilityTargetingTemplate.builder(SelectorType.HARMFUL).build())
                                 .rankModifier(1, "boat_guard")
                                 .rankModifier(3, "crowd_pull")
                                 .rankModifier(5, "disarm")
@@ -221,12 +225,13 @@ public class GoldenHookItem extends RAWearableRelicItem {
                 var center = event.getEntity();
                 var centerPos = center.position().add(0D, center.getBbHeight() * 0.5D, 0D);
                 var maxDistanceSq = pullRadius * pullRadius;
+                var source = pull.entries().getFirst().source();
                 var pulledTargets = 0;
 
                 for (var nearby : center.level().getEntitiesOfClass(LivingEntity.class, center.getBoundingBox().inflate(pullRadius), entity -> entity.isAlive() && entity != center && entity != player)) {
                     var nearbyPos = nearby.position().add(0D, nearby.getBbHeight() * 0.5D, 0D);
 
-                    if (nearbyPos.distanceToSqr(centerPos) > maxDistanceSq)
+                    if (nearbyPos.distanceToSqr(centerPos) > maxDistanceSq || !TargetingUtils.canHarm(player, nearby, source.ability()))
                         continue;
 
                     var direction = centerPos.subtract(nearbyPos);
@@ -247,12 +252,15 @@ public class GoldenHookItem extends RAWearableRelicItem {
                 }
 
                 if (pulledTargets > 0)
-                    pull.entries().getFirst().source().addExperience("crowd_pull_target", pulledTargets);
+                    source.addExperience("crowd_pull_target", pulledTargets);
             }
 
             var target = event.getEntity();
 
             for (var entry : lookup.forStat("steal_chance")) {
+                if (!TargetingUtils.canHarm(player, target, entry.ability()))
+                    continue;
+
                 var stealChance = Math.max(0D, Math.min(1D, entry.stat("steal_chance")));
 
                 if (stealChance <= 0D || player.getRandom().nextDouble() > stealChance || !tryStealItem(player, target))

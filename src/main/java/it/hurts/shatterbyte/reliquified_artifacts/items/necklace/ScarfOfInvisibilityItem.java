@@ -18,9 +18,12 @@ import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.AbilityTargetingTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.SelectorType;
 import it.hurts.sskirillss.relics.init.RelicsMobEffects;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.MathUtils;
+import it.hurts.sskirillss.relics.utils.TargetingUtils;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
@@ -43,6 +46,7 @@ public class ScarfOfInvisibilityItem extends RAWearableRelicItem {
         return RelicTemplate.builder()
                 .abilities(AbilitiesTemplate.builder()
                         .ability(AbilityTemplate.builder("invisibility")
+                                .targeting(AbilityTargetingTemplate.builder(SelectorType.HARMFUL).build())
                                 .rankModifier(1, "strike")
                                 .rankModifier(3, "stun")
                                 .rankModifier(5, "regeneration")
@@ -392,7 +396,7 @@ public class ScarfOfInvisibilityItem extends RAWearableRelicItem {
                 var relic = (ScarfOfInvisibilityItem) entry.relic();
                 var ability = entry.ability();
 
-                if (relic.getStrikeTicks(stack) <= 0)
+                if (relic.getStrikeTicks(stack) <= 0 || !TargetingUtils.canHarm(entity, event.getEntity(), ability))
                     continue;
 
                 if (ability.getRankModifierData("strike").isEnabled()) {

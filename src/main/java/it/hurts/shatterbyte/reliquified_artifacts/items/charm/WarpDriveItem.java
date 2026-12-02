@@ -1,5 +1,6 @@
 package it.hurts.shatterbyte.reliquified_artifacts.items.charm;
 
+import it.hurts.sskirillss.relics.api.relics.data.AbilityData;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModItems;
@@ -16,9 +17,12 @@ import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.AbilityTargetingTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.SelectorType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import it.hurts.sskirillss.relics.utils.RelicStacks;
+import it.hurts.sskirillss.relics.utils.TargetingUtils;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.stats.Stats;
@@ -43,6 +47,7 @@ public class WarpDriveItem extends RAWearableRelicItem {
         return RelicTemplate.builder()
                 .abilities(AbilitiesTemplate.builder()
                         .ability(AbilityTemplate.builder("warp")
+                                .targeting(AbilityTargetingTemplate.builder(SelectorType.HARMFUL).build())
                                 .rankModifier(1, "protection")
                                 .rankModifier(3, "disorientation")
                                 .rankModifier(5, "weightless")
@@ -99,7 +104,7 @@ public class WarpDriveItem extends RAWearableRelicItem {
         return Math.max(0, (int) Math.round(Math.max(0D, seconds) * 20D));
     }
 
-    private static int applyBlindnessAndForget(Player player, Vec3 center, double radius, int durationTicks) {
+    private static int applyBlindnessAndForget(Player player, AbilityData ability, Vec3 center, double radius, int durationTicks) {
         if (radius <= 0D || durationTicks <= 0)
             return 0;
 
@@ -108,7 +113,7 @@ public class WarpDriveItem extends RAWearableRelicItem {
         var affectedTargets = 0;
 
         for (var entity : player.level().getEntitiesOfClass(LivingEntity.class, box, entity -> entity.isAlive() && entity != player)) {
-            if (entity.distanceToSqr(center) > maxDistanceSq)
+            if (entity.distanceToSqr(center) > maxDistanceSq || !TargetingUtils.canHarm(player, entity, ability))
                 continue;
 
             if (entity.addEffect(new MobEffectInstance(MobEffects.BLINDNESS, durationTicks, 0, false, true)))
@@ -198,11 +203,10 @@ public class WarpDriveItem extends RAWearableRelicItem {
                 return;
 
             var radius = lookup.stacking("blind_radius").total().orElse(0D);
-            var affectedTargets = applyBlindnessAndForget(player, event.getTarget(), radius, secondsToTicks(duration.total().orElseThrow()));
+            var source = duration.entries().getFirst().source();
+            var affectedTargets = applyBlindnessAndForget(player, source.ability(), event.getTarget(), radius, secondsToTicks(duration.total().orElseThrow()));
 
             if (affectedTargets > 0) {
-                var source = duration.entries().getFirst().source();
-
                 source.addExperience("disorient_target", affectedTargets);
                 source.addMetric("disoriented_targets", affectedTargets);
             }

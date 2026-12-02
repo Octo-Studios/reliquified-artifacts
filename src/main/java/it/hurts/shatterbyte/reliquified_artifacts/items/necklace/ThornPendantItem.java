@@ -17,8 +17,11 @@ import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.AbilityTargetingTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.SelectorType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.MathUtils;
+import it.hurts.sskirillss.relics.utils.TargetingUtils;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
@@ -35,6 +38,7 @@ public class ThornPendantItem extends RAWearableRelicItem {
         return RelicTemplate.builder()
                 .abilities(AbilitiesTemplate.builder()
                         .ability(AbilityTemplate.builder("poison")
+                                .targeting(AbilityTargetingTemplate.builder(SelectorType.HARMFUL).build())
                                 .rankModifier(1, "poison")
                                 .rankModifier(3, "damage")
                                 .rankModifier(5, "resistance")
@@ -120,7 +124,9 @@ public class ThornPendantItem extends RAWearableRelicItem {
             var reflection = lookup.stacking("reflect_damage");
             var reflectedDamage = (float) (event.getAmount() * reflection.total().orElse(0D));
 
-            if (attacker != null && reflectedDamage > 0F && attacker.hurt(entity.damageSources().thorns(entity), reflectedDamage)) {
+            if (attacker != null && reflectedDamage > 0F
+                    && TargetingUtils.canHarm(entity, attacker, reflection.entries().getFirst().source().ability())
+                    && attacker.hurt(entity.damageSources().thorns(entity), reflectedDamage)) {
                 for (var entry : reflection.entries()) {
                     if (entry.contribution() > 0D) {
                         entry.source().addExperience("reflect_proc", 1D);
@@ -154,7 +160,8 @@ public class ThornPendantItem extends RAWearableRelicItem {
 
             var bonus = 0D;
             var baseDamage = event.getAmount();
-            var entries = RelicStacks.of(source, ModItems.THORN_PENDANT.value(), "poison");
+            var entries = RelicStacks.of(source, ModItems.THORN_PENDANT.value(), "poison")
+                    .filter(entry -> TargetingUtils.canHarm(source, event.getEntity(), entry.ability()));
 
             for (var entry : entries.withRank("poison"))
                 entry.addExperience("poisoned_hit", 1D);

@@ -17,10 +17,13 @@ import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.AbilityTargetingTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.SelectorType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.utils.MathUtils;
+import it.hurts.sskirillss.relics.utils.TargetingUtils;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -39,6 +42,7 @@ public class PowerGloveItem extends RAWearableRelicItem {
         return RelicTemplate.builder()
                 .abilities(AbilitiesTemplate.builder()
                         .ability(AbilityTemplate.builder("power")
+                                .targeting(AbilityTargetingTemplate.builder(SelectorType.HARMFUL).build())
                                 .rankModifier(1, "shield_break")
                                 .rankModifier(3, "armor_pierce")
                                 .rankModifier(5, "echo_strike")
@@ -157,7 +161,7 @@ public class PowerGloveItem extends RAWearableRelicItem {
                     continue;
                 }
 
-                if (!fullyCharged)
+                if (!fullyCharged || !TargetingUtils.canHarm(player, event.getEntity(), ability))
                     continue;
 
                 var hitsRequired = Math.max(1, (int) MathUtils.round(ability.getStatData("hits_required").getValue(), 0));
@@ -234,7 +238,8 @@ public class PowerGloveItem extends RAWearableRelicItem {
 
                 var ability = relic.getRelicData(player, stack).getAbilitiesData().getAbilityData("power");
 
-                if (!ability.canPlayerUse(player) || !ability.getRankModifierData("shield_break").isEnabled())
+                if (!ability.canPlayerUse(player) || !ability.getRankModifierData("shield_break").isEnabled()
+                        || !TargetingUtils.canHarm(player, target, ability))
                     continue;
 
                 target.disableShield();
@@ -257,7 +262,7 @@ public class PowerGloveItem extends RAWearableRelicItem {
                 var relicData = relic.getRelicData(player, stack);
                 var ability = relicData.getAbilitiesData().getAbilityData("power");
 
-                if (killed && ability.canPlayerUse(player)) {
+                if (killed && ability.canPlayerUse(player) && TargetingUtils.canHarm(player, event.getEntity(), ability)) {
                     ability.getStatisticData().getMetricData("power_strike_kills").addValue(1D);
 
                     if (ability.getRankModifierData("echo_strike").isEnabled()) {

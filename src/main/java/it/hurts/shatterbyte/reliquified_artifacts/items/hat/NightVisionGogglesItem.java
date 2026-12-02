@@ -16,11 +16,14 @@ import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.AbilityTargetingTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.SelectorType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.items.relics.base.data.leveling.LevelingTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import it.hurts.sskirillss.relics.utils.MathUtils;
+import it.hurts.sskirillss.relics.utils.TargetingUtils;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
@@ -43,6 +46,7 @@ public class NightVisionGogglesItem extends RAWearableRelicItem {
         return RelicTemplate.builder()
                 .abilities(AbilitiesTemplate.builder()
                         .ability(AbilityTemplate.builder("vision")
+                                .targeting(AbilityTargetingTemplate.builder(SelectorType.HARMFUL).build())
                                 .modes("enabled", "disabled")
                                 .rankModifier(1, "clarity")
                                 .rankModifier(3, "evasion")
@@ -193,7 +197,8 @@ public class NightVisionGogglesItem extends RAWearableRelicItem {
                 return;
 
             var darkness = getDarknessFactor(player);
-            var best = RelicStacks.forStat(player, ModItems.NIGHT_VISION_GOGGLES.value(), "vision", "miss_chance").best(entry -> Math.clamp(entry.stat("miss_chance"), 0D, 1D) * darkness);
+            var best = RelicStacks.forStat(player, ModItems.NIGHT_VISION_GOGGLES.value(), "vision", "miss_chance")
+                    .best(entry -> Math.clamp(entry.stat("miss_chance"), 0D, 1D) * darkness);
 
             if (best == null || player.getRandom().nextDouble() > best.value())
                 return;
@@ -215,6 +220,9 @@ public class NightVisionGogglesItem extends RAWearableRelicItem {
             var bonus = 0D;
 
             for (var entry : RelicStacks.lookup(player, ModItems.NIGHT_VISION_GOGGLES.value(), "vision").stacking("damage_bonus").entries()) {
+                if (!TargetingUtils.canHarm(player, event.getEntity(), entry.source().ability()))
+                    continue;
+
                 var localBonus = Math.max(0D, entry.contribution()) * darkness;
 
                 if (localBonus <= 0D)

@@ -1,7 +1,10 @@
 package it.hurts.shatterbyte.reliquified_artifacts.entities;
 
+import artifacts.registry.ModItems;
+import it.hurts.shatterbyte.reliquified_artifacts.items.hat.WhoopeeCushionItem;
 import it.hurts.sskirillss.relics.utils.FlawlessUtils;
 import it.hurts.sskirillss.relics.utils.ParticleUtils;
+import it.hurts.sskirillss.relics.utils.TargetingUtils;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
@@ -118,17 +121,22 @@ public class WhoopeeCloudEntity extends Entity {
         var radiusSq = radius * radius;
         var owner = getOwnerPlayer();
 
-        for (var target : this.level().getEntitiesOfClass(LivingEntity.class, this.getBoundingBox().inflate(radius),
-                living -> living.isAlive() && living != owner)) {
+        if (owner == null)
+            return;
+
+        var relic = (WhoopeeCushionItem) ModItems.WHOOPEE_CUSHION.value();
+        var ability = relic.getRelicData(owner, relic.getDefaultInstance()).getAbilitiesData().getAbilityData("push");
+
+        for (var target : this.level().getEntitiesOfClass(LivingEntity.class, this.getBoundingBox().inflate(radius), LivingEntity::isAlive)) {
             var centerY = target.getY() + target.getBbHeight() * 0.5D;
             var dx = target.getX() - this.getX();
             var dy = centerY - (this.getY() + 0.35D);
             var dz = target.getZ() - this.getZ();
 
-            if (dx * dx + dy * dy + dz * dz > radiusSq)
+            if (dx * dx + dy * dy + dz * dz > radiusSq || !TargetingUtils.canHarm(owner, target, ability))
                 continue;
 
-            if (owner != null && target instanceof Mob mob && mob.getTarget() == owner) {
+            if (target instanceof Mob mob && mob.getTarget() == owner) {
                 mob.setTarget(null);
                 mob.getNavigation().stop();
             }

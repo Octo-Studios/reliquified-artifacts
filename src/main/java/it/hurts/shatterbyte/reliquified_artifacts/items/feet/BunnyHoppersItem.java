@@ -16,6 +16,8 @@ import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStacking
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStacking;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.AbilityTargetingTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.SelectorType;
 import it.hurts.sskirillss.relics.api.relics.synergies.SynergyTemplate;
 import it.hurts.sskirillss.relics.api.relics.synergies.conditions.AbilityConditionTemplate;
 import it.hurts.sskirillss.relics.api.relics.synergies.conditions.RelicConditionTemplate;
@@ -29,6 +31,7 @@ import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.utils.FlawlessUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import it.hurts.sskirillss.relics.utils.ParticleUtils;
+import it.hurts.sskirillss.relics.utils.TargetingUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.server.level.ServerLevel;
@@ -59,6 +62,7 @@ public class BunnyHoppersItem extends RAWearableRelicItem {
         return RelicTemplate.builder()
                 .abilities(AbilitiesTemplate.builder()
                         .ability(AbilityTemplate.builder("jump")
+                                .targeting(AbilityTargetingTemplate.builder(SelectorType.HARMFUL).build())
                                 .rankModifier(1, "repel")
                                 .rankModifier(3, "safe_landing")
                                 .rankModifier(5, "impact")
@@ -439,15 +443,17 @@ public class BunnyHoppersItem extends RAWearableRelicItem {
             if (player.level().isClientSide())
                 return;
 
-            var repelRadius = RelicStacks.lookup(player, ModItems.BUNNY_HOPPERS.value(), "jump").stacking("repel_radius").total().orElse(0D);
+            var repel = RelicStacks.lookup(player, ModItems.BUNNY_HOPPERS.value(), "jump").stacking("repel_radius");
+            var repelRadius = repel.total().orElse(0D);
 
             if (repelRadius <= 0D)
                 return;
 
+            var ability = repel.entries().getFirst().source().ability();
             var maxDistanceSq = repelRadius * repelRadius;
 
             for (var nearby : player.level().getEntitiesOfClass(LivingEntity.class, player.getBoundingBox().inflate(repelRadius), entity -> entity.isAlive() && entity != player)) {
-                if (nearby.distanceToSqr(player) > maxDistanceSq)
+                if (nearby.distanceToSqr(player) > maxDistanceSq || !TargetingUtils.canHarm(player, nearby, ability))
                     continue;
 
                 KnockbackHelper.apply(nearby, 1D, new Vec3(player.getX() - nearby.getX(), player.getY() - nearby.getY(), player.getZ() - nearby.getZ()));
@@ -544,7 +550,7 @@ public class BunnyHoppersItem extends RAWearableRelicItem {
                 var jumpStartY = relic.getJumpStartY(stack);
                 var jumpPeakY = Math.max(jumpStartY, relic.getJumpPeakY(stack));
 
-                if (relic.getTime(stack) <= 0 || jumpPeakY <= jumpStartY)
+                if (relic.getTime(stack) <= 0 || jumpPeakY <= jumpStartY || !TargetingUtils.canHarm(player, event.getEntity(), entry.source().ability()))
                     continue;
 
                 var perBlockBonus = Math.max(0D, entry.contribution());

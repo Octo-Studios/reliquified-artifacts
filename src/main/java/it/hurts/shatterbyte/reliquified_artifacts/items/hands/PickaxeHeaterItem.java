@@ -17,10 +17,13 @@ import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.AbilityTargetingTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.SelectorType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.RelicStacks;
 import it.hurts.sskirillss.relics.utils.MathUtils;
+import it.hurts.sskirillss.relics.utils.TargetingUtils;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.PickaxeItem;
@@ -43,6 +46,7 @@ public class PickaxeHeaterItem extends RAWearableRelicItem {
         return RelicTemplate.builder()
                 .abilities(AbilitiesTemplate.builder()
                         .ability(AbilityTemplate.builder("heating")
+                                .targeting(AbilityTargetingTemplate.builder(SelectorType.HARMFUL).build())
                                 .rankModifier(1, "blazing_strike")
                                 .rankModifier(3, "overheat")
                                 .rankModifier(5, "molten_luck")
@@ -342,14 +346,17 @@ public class PickaxeHeaterItem extends RAWearableRelicItem {
                 return;
 
             var target = event.getEntity();
+            var source = ignitions.entries().getFirst().source();
+
+            if (!TargetingUtils.canHarm(player, target, source.ability()))
+                return;
+
             var wasOnFire = target.isOnFire();
 
             target.igniteForSeconds((float) igniteDuration);
 
             if (wasOnFire || !target.isOnFire())
                 return;
-
-            var source = ignitions.entries().getFirst().source();
 
             source.addExperience("blazing_ignite", 1D);
             source.addMetric("blazing_ignites", 1D);

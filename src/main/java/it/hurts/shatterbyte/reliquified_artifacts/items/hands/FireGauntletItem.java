@@ -15,8 +15,11 @@ import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.AbilityTargetingTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.SelectorType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.MathUtils;
+import it.hurts.sskirillss.relics.utils.TargetingUtils;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -33,6 +36,7 @@ public class FireGauntletItem extends RAWearableRelicItem {
         return RelicTemplate.builder()
                 .abilities(AbilitiesTemplate.builder()
                         .ability(AbilityTemplate.builder("flame")
+                                .targeting(AbilityTargetingTemplate.builder(SelectorType.HARMFUL).build())
                                 .rankModifier(1, "burning_damage")
                                 .rankModifier(3, "spread")
                                 .rankModifier(5, "spark")
@@ -182,6 +186,9 @@ public class FireGauntletItem extends RAWearableRelicItem {
             var target = event.getEntity();
             var wasOnFire = target.isOnFire();
             var lookup = RelicStacks.lookup(player, ModItems.FIRE_GAUNTLET.value(), "flame");
+            if (lookup.active(ability -> TargetingUtils.canHarm(player, target, ability)).isEmpty())
+                return;
+
             var fire = lookup.stacking("fire_duration");
 
             if (!fire.entries().isEmpty() && igniteFromGauntlet(target, player, fire.total().orElse(0D)))
@@ -202,14 +209,15 @@ public class FireGauntletItem extends RAWearableRelicItem {
             if (spreadRadius <= 0D || spreadFireDuration <= 0D)
                 return;
 
+            var source = spread.entries().getFirst().source();
             var maxDistanceSq = spreadRadius * spreadRadius;
 
             for (var nearby : target.level().getEntitiesOfClass(LivingEntity.class, target.getBoundingBox().inflate(spreadRadius), entity -> entity.isAlive() && entity != target && entity != player)) {
-                if (nearby.distanceToSqr(target) > maxDistanceSq)
+                if (nearby.distanceToSqr(target) > maxDistanceSq || !TargetingUtils.canHarm(player, nearby, source.ability()))
                     continue;
 
                 if (igniteFromGauntlet(nearby, player, spreadFireDuration))
-                    awardIgniteProgress(player, spread.entries().getFirst().stack());
+                    awardIgniteProgress(player, source.stack());
             }
         }
 
@@ -242,7 +250,13 @@ public class FireGauntletItem extends RAWearableRelicItem {
             if (sparkCount <= 0)
                 return;
 
-            var targets = level.getEntitiesOfClass(LivingEntity.class, entity.getBoundingBox().inflate(10D), target -> target.isAlive() && target != owner && target != entity)
+            var ability = sparks.entries().getFirst().source().ability();
+
+            if (!TargetingUtils.canHarm(owner, entity, ability))
+                return;
+
+            var targets = level.getEntitiesOfClass(LivingEntity.class, entity.getBoundingBox().inflate(10D),
+                    target -> target.isAlive() && target != entity && TargetingUtils.canHarm(owner, target, ability))
                     .stream()
                     .sorted(Comparator.comparingDouble(target -> target.distanceToSqr(entity)))
                     .limit(sparkCount)

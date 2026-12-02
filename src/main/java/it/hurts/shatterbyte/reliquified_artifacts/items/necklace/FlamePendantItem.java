@@ -17,8 +17,11 @@ import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.AbilityTargetingTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.SelectorType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.MathUtils;
+import it.hurts.sskirillss.relics.utils.TargetingUtils;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.LivingEntity;
@@ -34,6 +37,7 @@ public class FlamePendantItem extends RAWearableRelicItem {
         return RelicTemplate.builder()
                 .abilities(AbilitiesTemplate.builder()
                         .ability(AbilityTemplate.builder("fire")
+                                .targeting(AbilityTargetingTemplate.builder(SelectorType.HARMFUL).build())
                                 .rankModifier(1, "burning_damage")
                                 .rankModifier(3, "resistance")
                                 .rankModifier(5, "healing")
@@ -142,7 +146,7 @@ public class FlamePendantItem extends RAWearableRelicItem {
                 if (ability.getRankModifierData("resistance").isEnabled())
                     fireImmune = true;
 
-                if (attacker == null)
+                if (attacker == null || !TargetingUtils.canHarm(entity, attacker, ability))
                     continue;
 
                 var chance = Math.max(0D, Math.min(1D, ability.getStatData("chance").getValue()));
@@ -183,7 +187,8 @@ public class FlamePendantItem extends RAWearableRelicItem {
 
             var bonus = 0D;
             var baseDamage = event.getAmount();
-            var entries = RelicStacks.of(source, ModItems.FLAME_PENDANT.value(), "fire");
+            var entries = RelicStacks.of(source, ModItems.FLAME_PENDANT.value(), "fire")
+                    .filter(entry -> TargetingUtils.canHarm(source, event.getEntity(), entry.ability()));
 
             for (var entry : entries)
                 entry.addExperience("burning_hit", 1D);

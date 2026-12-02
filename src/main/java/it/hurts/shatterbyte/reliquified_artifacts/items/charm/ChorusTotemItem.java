@@ -1,5 +1,6 @@
 package it.hurts.shatterbyte.reliquified_artifacts.items.charm;
 
+import it.hurts.sskirillss.relics.api.relics.data.AbilityData;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.LootTemplate;
 import it.hurts.sskirillss.relics.items.relics.base.data.loot.misc.LootEntries;
 import artifacts.registry.ModItems;
@@ -17,10 +18,13 @@ import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.AbilityTargetingTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.SelectorType;
 import it.hurts.sskirillss.relics.init.RelicsMobEffects;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import it.hurts.sskirillss.relics.utils.RelicStacks;
+import it.hurts.sskirillss.relics.utils.TargetingUtils;
 import net.minecraft.util.Mth;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
@@ -45,6 +49,7 @@ public class ChorusTotemItem extends RAWearableRelicItem {
         return RelicTemplate.builder()
                 .abilities(AbilitiesTemplate.builder()
                         .ability(AbilityTemplate.builder("chorus")
+                                .targeting(AbilityTargetingTemplate.builder(SelectorType.HARMFUL).build())
                                 .rankModifier(1, "recovery")
                                 .rankModifier(3, "disorient")
                                 .rankModifier(5, "vanishing")
@@ -183,7 +188,7 @@ public class ChorusTotemItem extends RAWearableRelicItem {
         return false;
     }
 
-    private static int applyBlindnessAndForget(Player player, Vec3 center, double radius, int durationTicks) {
+    private static int applyBlindnessAndForget(Player player, AbilityData ability, Vec3 center, double radius, int durationTicks) {
         if (radius <= 0D || durationTicks <= 0)
             return 0;
 
@@ -192,7 +197,7 @@ public class ChorusTotemItem extends RAWearableRelicItem {
         var affectedTargets = 0;
 
         for (var entity : player.level().getEntitiesOfClass(LivingEntity.class, box, entity -> entity.isAlive() && entity != player)) {
-            if (entity.distanceToSqr(center) > maxDistanceSq)
+            if (entity.distanceToSqr(center) > maxDistanceSq || !TargetingUtils.canHarm(player, entity, ability))
                 continue;
 
             if (entity.addEffect(new MobEffectInstance(MobEffects.BLINDNESS, durationTicks, 0, false, true)))
@@ -236,7 +241,7 @@ public class ChorusTotemItem extends RAWearableRelicItem {
                 var radius = Math.max(0D, ability.getStatData("blind_radius").getValue());
                 var durationTicks = Math.max(0, (int) secondsToTicks(ability.getStatData("blind_duration").getValue()));
 
-                disorientedTargets = applyBlindnessAndForget(player, triggerPos, radius, durationTicks);
+                disorientedTargets = applyBlindnessAndForget(player, ability, triggerPos, radius, durationTicks);
             }
 
             var safeDamage = Math.max(0F, lethalThreshold - 1F);

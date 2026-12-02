@@ -17,6 +17,8 @@ import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.AbilityTargetingTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.SelectorType;
 import it.hurts.sskirillss.relics.init.RelicsMobEffects;
 import it.hurts.sskirillss.relics.init.RelicsRelicContainers;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
@@ -26,6 +28,7 @@ import it.hurts.sskirillss.relics.utils.FlawlessUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import it.hurts.sskirillss.relics.utils.ParticleUtils;
 import it.hurts.sskirillss.relics.utils.RelicStacks;
+import it.hurts.sskirillss.relics.utils.TargetingUtils;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
@@ -111,6 +114,7 @@ public class UmbrellaItem extends RARelicItem {
                                         .build())
                                 .build())
                         .ability(AbilityTemplate.builder("shield")
+                                .targeting(AbilityTargetingTemplate.builder(SelectorType.HARMFUL).build())
                                 .rankModifier(3, "repel")
                                 .stat(AbilityStatTemplate.builder("hits")
                                         .stacking(StatStackingType.PARALLEL)
@@ -714,7 +718,8 @@ public class UmbrellaItem extends RARelicItem {
             ability.getStatisticData().getMetricData("blocked_hits").addValue(1D);
             relic.getRelicData(player, stack).getLevelingData().addExperience("shield", "blocked_hit", 1D);
 
-            if (ability.getRankModifierData("repel").isEnabled() && event.getDamageSource().getDirectEntity() instanceof LivingEntity target && target != player) {
+            if (ability.getRankModifierData("repel").isEnabled() && event.getDamageSource().getDirectEntity() instanceof LivingEntity target
+                    && TargetingUtils.canHarm(player, target, ability)) {
                 var distance = Math.max(0D, ability.getStatData("repel_distance").getValue());
 
                 if (distance > 0D) {

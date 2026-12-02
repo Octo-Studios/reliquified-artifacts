@@ -20,11 +20,14 @@ import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.AbilityTargetingTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.SelectorType;
 import it.hurts.sskirillss.relics.entities.ElectricSparkEntity;
 import it.hurts.sskirillss.relics.init.RelicsEntities;
 import it.hurts.sskirillss.relics.init.RelicsMobEffects;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.MathUtils;
+import it.hurts.sskirillss.relics.utils.TargetingUtils;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.LivingEntity;
@@ -39,6 +42,7 @@ public class ShockPendantItem extends RAWearableRelicItem {
         return RelicTemplate.builder()
                 .abilities(AbilitiesTemplate.builder()
                         .ability(AbilityTemplate.builder("shock")
+                                .targeting(AbilityTargetingTemplate.builder(SelectorType.HARMFUL).build())
                                 .rankModifier(1, "resistance")
                                 .rankModifier(3, "conductor")
                                 .rankModifier(5, "tremor")
@@ -175,7 +179,7 @@ public class ShockPendantItem extends RAWearableRelicItem {
                 var ability = entry.ability();
                 var relicData = entry.relicData();
 
-                if (attacker != null) {
+                if (attacker != null && TargetingUtils.canHarm(entity, attacker, ability)) {
                     var chance = Math.max(0D, Math.min(1D, ability.getStatData("chance").getValue()));
 
                     if (chance > 0D && entity.getRandom().nextDouble() <= chance) {
@@ -228,7 +232,8 @@ public class ShockPendantItem extends RAWearableRelicItem {
             if (attacker == null)
                 return;
 
-            var triggered = lookup.forStat("tremor_chance").filter(entry -> entity.getRandom().nextDouble() < entry.stat("tremor_chance"));
+            var triggered = lookup.forStat("tremor_chance")
+                    .filter(entry -> TargetingUtils.canHarm(entity, attacker, entry.ability()) && entity.getRandom().nextDouble() < entry.stat("tremor_chance"));
 
             if (triggered.isEmpty())
                 return;

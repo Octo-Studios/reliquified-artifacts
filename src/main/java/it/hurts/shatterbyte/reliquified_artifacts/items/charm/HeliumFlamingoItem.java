@@ -22,11 +22,14 @@ import it.hurts.sskirillss.relics.api.relics.data.AbilityData;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStacking;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.AbilityTargetingTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.SelectorType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.network.NetworkHandler;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import it.hurts.sskirillss.relics.utils.RelicStacks;
+import it.hurts.sskirillss.relics.utils.TargetingUtils;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.tags.DamageTypeTags;
@@ -54,6 +57,7 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
         return RelicTemplate.builder()
                 .abilities(AbilitiesTemplate.builder()
                         .ability(AbilityTemplate.builder("flying")
+                                .targeting(AbilityTargetingTemplate.builder(SelectorType.HARMFUL).build())
                                 .rankModifier(1, "aerial_archery")
                                 .rankModifier(3, "aerial_guard")
                                 .rankModifier(5, "efficient_hover")
@@ -466,7 +470,9 @@ public class HeliumFlamingoItem extends RAWearableRelicItem {
             if (!event.getSource().is(DamageTypeTags.IS_PROJECTILE))
                 return;
 
-            var damage = RelicStacks.lookup(player, ModItems.HELIUM_FLAMINGO.value(), "flying").stacking("ranged_damage_bonus");
+            var participants = RelicStacks.forStat(player, ModItems.HELIUM_FLAMINGO.value(), "flying", "ranged_damage_bonus")
+                    .filter(entry -> TargetingUtils.canHarm(player, event.getEntity(), entry.ability()));
+            var damage = StatStacking.fromParticipants(participants, "ranged_damage_bonus");
             var baseDamage = event.getAmount();
 
             for (var entry : damage.entries())

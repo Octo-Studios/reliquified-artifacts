@@ -6,6 +6,7 @@ import it.hurts.sskirillss.relics.entities.misc.ITargetableEntity;
 import it.hurts.sskirillss.relics.utils.FlawlessUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
 import it.hurts.sskirillss.relics.utils.ParticleUtils;
+import it.hurts.sskirillss.relics.utils.TargetingUtils;
 import lombok.Getter;
 import lombok.Setter;
 import net.minecraft.nbt.CompoundTag;
@@ -13,6 +14,7 @@ import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -72,7 +74,7 @@ public class SparkEntity extends ThrowableProjectile implements ITargetableEntit
         if (level.isClientSide())
             return;
 
-        if (target == null || target.isDeadOrDying() || tickCount >= 120) {
+        if (target == null || target.isDeadOrDying() || tickCount >= 120 || !TargetingUtils.canHarm(this.getOwner(), target, getRelicStack(), "flame")) {
             this.discard();
 
             return;
@@ -94,20 +96,26 @@ public class SparkEntity extends ThrowableProjectile implements ITargetableEntit
     }
 
     @Override
+    protected boolean canHitEntity(Entity entity) {
+        return super.canHitEntity(entity) && (this.level().isClientSide()
+                || !(entity instanceof LivingEntity living) || TargetingUtils.canHarm(this.getOwner(), living, getRelicStack(), "flame"));
+    }
+
+    @Override
     protected void onHitEntity(@NotNull EntityHitResult result) {
         super.onHitEntity(result);
 
-        if (result instanceof EntityHitResult entityResult && entityResult.getEntity() instanceof LivingEntity entity)
+        if (!this.level().isClientSide() && result.getEntity() instanceof LivingEntity entity)
             hitEntity(entity);
     }
 
     public void hitEntity(LivingEntity target) {
-        if (hitProcessed || this.isRemoved())
+        if (hitProcessed || this.isRemoved() || !TargetingUtils.canHarm(this.getOwner(), target, getRelicStack(), "flame"))
             return;
 
         hitProcessed = true;
 
-        if (this.getOwner() instanceof Player player && !target.getStringUUID().equals(player.getStringUUID())) {
+        if (this.getOwner() instanceof Player player) {
             target.invulnerableTime = 0;
 
             var beforeHealth = target.getHealth();

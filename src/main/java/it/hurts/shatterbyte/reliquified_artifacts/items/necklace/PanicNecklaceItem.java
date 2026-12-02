@@ -18,9 +18,12 @@ import it.hurts.sskirillss.relics.api.relics.abilities.ExperienceSourcesTemplate
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatStackingTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.AbilityStatTemplate;
 import it.hurts.sskirillss.relics.api.relics.abilities.stats.StatStackingType;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.AbilityTargetingTemplate;
+import it.hurts.sskirillss.relics.api.relics.abilities.targeting.SelectorType;
 import it.hurts.sskirillss.relics.init.RelicsScalingModels;
 import it.hurts.sskirillss.relics.utils.EntityUtils;
 import it.hurts.sskirillss.relics.utils.MathUtils;
+import it.hurts.sskirillss.relics.utils.TargetingUtils;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
@@ -44,6 +47,7 @@ public class PanicNecklaceItem extends RAWearableRelicItem {
         return RelicTemplate.builder()
                 .abilities(AbilitiesTemplate.builder()
                         .ability(AbilityTemplate.builder("panic")
+                                .targeting(AbilityTargetingTemplate.builder(SelectorType.HARMFUL).build())
                                 .rankModifier(1, "resistance")
                                 .rankModifier(3, "healing")
                                 .rankModifier(5, "frenzy")
@@ -135,15 +139,14 @@ public class PanicNecklaceItem extends RAWearableRelicItem {
 
         var ability = this.getRelicData(player, stack).getAbilitiesData().getAbilityData("panic");
         var targetBonus = 0D;
-        var totalThreats = 0;
+        var targetingMobs = 0;
 
         if (ability.canPlayerUse(player)) {
             var radius = Math.max(1D, ability.getStatData("radius").getValue());
             var perMobBonus = Math.max(0D, ability.getStatData("movement").getStackedValue());
             var maxBonus = Math.max(0D, ability.getStatData("max_movement").getStackedValue());
-            var targetingMobs = countTargetingMobs(player, radius);
+            targetingMobs = countTargetingMobs(player, radius);
 
-            totalThreats = targetingMobs + countOtherPlayers(player, radius);
             targetBonus = Math.min(targetingMobs * perMobBonus, maxBonus);
 
             if (targetingMobs > 0 && player.tickCount % 20 == 0)
@@ -168,7 +171,7 @@ public class PanicNecklaceItem extends RAWearableRelicItem {
             return;
         }
 
-        var attackSpeed = Math.max(0D, ability.getStatData("attack_speed").getStackedValue()) * totalThreats;
+        var attackSpeed = Math.max(0D, ability.getStatData("attack_speed").getStackedValue()) * targetingMobs;
 
         if (attackSpeed <= EPSILON)
             EntityUtils.removeAttribute(slotContext, stack, Attributes.ATTACK_SPEED, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
@@ -186,10 +189,6 @@ public class PanicNecklaceItem extends RAWearableRelicItem {
 
     private static int countTargetingMobs(Player player, double radius) {
         return player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(radius), mob -> mob.isAlive() && mob.getTarget() == player).size();
-    }
-
-    private static int countOtherPlayers(Player player, double radius) {
-        return player.level().getEntitiesOfClass(Player.class, player.getBoundingBox().inflate(radius), other -> other != player && other.isAlive() && !other.isSpectator()).size();
     }
 
     private static boolean hasThreatInView(Player player, double radius) {
@@ -238,12 +237,13 @@ public class PanicNecklaceItem extends RAWearableRelicItem {
                 return;
 
             var source = event.getSource().getEntity();
-            var fromTargetingMob = source instanceof Mob mob && mob.getTarget() == player;
             var entries = RelicStacks.of(player, ModItems.PANIC_NECKLACE.value(), "panic");
 
-            if (fromTargetingMob) {
-                for (var entry : entries)
-                    entry.addExperience("targeted_hit", 1D);
+            if (source instanceof Mob mob && mob.getTarget() == player) {
+                for (var entry : entries) {
+                    if (TargetingUtils.canHarm(player, mob, entry.ability()))
+                        entry.addExperience("targeted_hit", 1D);
+                }
             }
 
             var best = entries.withRank("resistance").best(entry -> hasThreatInView(player, Math.max(1D, entry.stat("radius"))) ? 0D : Math.max(0D, Math.min(1D, entry.stat("resistance"))));
